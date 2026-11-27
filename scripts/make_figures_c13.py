@@ -3,7 +3,7 @@
 
 Session 13 replaces recurrence by attention: the bottleneck of seq2seq RNNs, attention
 as a soft dictionary lookup, self-attention with queries / keys / values, the causal
-mask, multi-head attention, positional encodings, the transformer block and how
+mask, multi-head attention, positional encodings (learned, sinusoidal, rotary), the transformer block and how
 blocks are stacked, and the vision transformer. The figures are synthetic and seeded; the attention weights
 on the example sentence are hand-chosen illustrations, not measured. `pos_learned`
 trains the practice transformer for about a minute (CPU) to show its position table.
@@ -710,6 +710,37 @@ def fig_pos_clocks(out: Path) -> None:
     save(fig, out, "pos_clocks")
 
 
+def fig_rope(out: Path) -> None:
+    """RoPE: rotate q and k by their positions; the score sees only the gap."""
+    theta = 15  # degrees per position, for this pair of dimensions
+    q0, k0 = 10, 40  # angles of q and k before rotation (from their contents)
+    cases = [(2, 5, "positions 2 and 5"), (6, 9, "positions 6 and 9 (same gap)"),
+             (2, 9, "positions 2 and 9 (larger gap)")]
+    fig, axes = plt.subplots(1, 3, figsize=WIDE)
+    for ax, (m, n, title) in zip(axes, cases):
+        aq, ak = q0 + m * theta, k0 + n * theta
+        ax.add_patch(plt.Circle((0, 0), 1, fill=False, ec=FAINT, lw=1.5))
+        for a, col, lab, pos in ((aq, C_Q, "q", m), (ak, C_K, "k", n)):
+            r = np.radians(a)
+            arrow(ax, (0, 0), (np.cos(r), np.sin(r)), color=col, lw=2.8)
+            ax.text(1.2 * np.cos(r), 1.2 * np.sin(r), f"{lab} at {pos}",
+                    color=col, fontsize=12.5, ha="center", va="center")
+        arc = np.radians(np.linspace(aq, ak, 50))
+        ax.plot(0.38 * np.cos(arc), 0.38 * np.sin(arc), color=INK, lw=1.5)
+        mid = np.radians((aq + ak) / 2)
+        ax.text(0.55 * np.cos(mid), 0.55 * np.sin(mid), f"{ak - aq}°", fontsize=12,
+                ha="center", va="center")
+        ax.set_title(title, fontsize=13)
+        ax.text(0, -1.45, f"score q·k = cos {ak - aq}° = {np.cos(np.radians(ak - aq)):+.2f}",
+                ha="center", fontsize=12.5, color=INK)
+        ax.set_xlim(-1.5, 1.5)
+        ax.set_ylim(-1.65, 1.35)
+        ax.set_aspect("equal")
+        ax.axis("off")
+    fig.suptitle(f"RoPE: turn q and k by (their position) × {theta}°", fontsize=14, y=0.98)
+    save(fig, out, "rope")
+
+
 # ================================================================ III. transformer
 
 
@@ -1103,6 +1134,7 @@ FIGURES = (
     fig_bottleneck, fig_soft_lookup, fig_attention_example, fig_scaling,
     fig_self_attention, fig_attention_matrix, fig_causal_mask, fig_multi_head,
     fig_order_question, fig_order_answer, fig_pos_add, fig_pos_learned, fig_pos_clocks,
+    fig_rope,
     fig_block, fig_transformer_lm, fig_stack, fig_stack_tokens, fig_vit_patches,
     fig_vit_encoder, fig_vit_vs_cnn, fig_rnn_vs_attention, fig_quadratic, fig_task,
 )

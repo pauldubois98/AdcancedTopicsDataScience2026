@@ -22,5 +22,6 @@ hand-chosen illustrations, not measured. Some reproduce ideas from published wor
 - `pos_clocks.png` — the sinusoidal encoding of Vaswani et al. (2017);
   `pos_add.png`, `pos_learned.png` — learned positions as in GPT-2 / BERT
   (`pos_learned.png` trains the practice transformer to measure them).
+- `rope.png` — rotary position embeddings of Su et al. (2021), "RoFormer".
 - `stack.png`, `stack_tokens.png` — the residual-stream view of a stack of pre-norm
   blocks.

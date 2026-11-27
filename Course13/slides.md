@@ -213,6 +213,23 @@ positions 41 to 59 are random noise to it. The "going further" of the practice
 measures what that does to the accuracy.
 :::
 
+## Rotary positions (RoPE)
+
+![](img/rope.png)
+
+::: notes
+The choice of most current LLMs (Llama, Mistral, Qwen...). Nothing is added to the
+embedding: inside every attention layer, the query and the key are turned by an
+angle proportional to their position (here 15 degrees per position, for one pair
+of dimensions). The score q.k only depends on the angle between them. Left and
+middle: positions 2 and 5, or 6 and 9, both turn by the same extra amount, the
+angle between them stays 75 degrees, the score is the same. Right: a larger gap,
+a larger angle, a different score. So attention sees the relative distance between
+two tokens, not their absolute positions. As with the sinusoids, each pair of
+dimensions turns at its own speed, from fast (nearby tokens) to very slow (far
+away), and it is defined for any position.
+:::
+
 ## Transformer block
 
 ![](img/block.png)
