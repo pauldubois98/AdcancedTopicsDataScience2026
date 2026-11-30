@@ -1,4 +1,4 @@
-# Session 14 — Practice: image generation with ComfyUI
+# Image generation with ComfyUI
 
 In the lecture we saw how a diffusion model turns noise into an image.
 
