@@ -18,6 +18,7 @@ Usage: make_figures_c14.py [outdir]      (default: Course14/img)
 
 from __future__ import annotations
 
+import functools
 import sys
 from pathlib import Path
 
@@ -217,8 +218,12 @@ def fig_training(out: Path) -> None:
     save(fig, out, "training")
 
 
+@functools.lru_cache(maxsize=None)
 def _train_toy(seed=0):
-    """A small diffusion model on the 2D swiss roll, trained on CPU, sampled with DDIM."""
+    """A small diffusion model on the 2D swiss roll, trained on CPU, sampled with DDIM.
+
+    Returns the samples x_t after each step, the guesses of x_0 at each step, and the
+    paths of 8 points."""
     import torch
     from torch import nn
 
@@ -254,21 +259,23 @@ def _train_toy(seed=0):
     with torch.no_grad():
         x = torch.randn(2000, 2, generator=torch.Generator().manual_seed(3))
         snaps = {50: x.clone()}
+        guesses = {}
         traj = [x[:8].clone()]
         for i, t in enumerate(ts):
             e = net(torch.cat([x, emb(torch.full((len(x),), int(t)))], 1))
             a = abar[t]
             x0 = ((x - (1 - a).sqrt() * e) / a.sqrt()).clamp(-3.2, 3.2)
+            guesses[50 - i] = x0.clone()
             e = (x - a.sqrt() * x0) / (1 - a).sqrt()
             a_next = abar[ts[i + 1]] if i + 1 < len(ts) else torch.tensor(1.0)
             x = a_next.sqrt() * x0 + (1 - a_next).sqrt() * e
             snaps[49 - i] = x.clone()
             traj.append(x[:8].clone())
-    return snaps, torch.stack(traj).numpy()
+    return snaps, guesses, torch.stack(traj).numpy()
 
 
 def fig_reverse_toy(out: Path) -> None:
-    snaps, traj = _train_toy()
+    snaps, _, traj = _train_toy()
     keys = [50, 35, 20, 10, 0]
     fig, axes = plt.subplots(1, len(keys) + 1, figsize=(12.6, 2.9))
     for ax, k in zip(axes, keys):
@@ -293,6 +300,95 @@ def fig_reverse_toy(out: Path) -> None:
                  fontsize=14, y=1.03)
     fig.tight_layout()
     save(fig, out, "reverse_toy")
+
+
+def fig_x0_explain(out: Path) -> None:
+    snaps, guesses, _ = _train_toy()
+    k = 25                             # 25 of 50 steps done
+    ref = swiss_roll(2000)
+    X, G = snaps[k].numpy(), guesses[k].numpy()
+    on_data = np.min(np.linalg.norm(G[:, None] - ref[None, ::4], axis=2), axis=1) < 0.12
+    i = int(np.argmax(np.where(on_data, np.linalg.norm(X - G, axis=1), -1)))
+    xt, g = X[i], G[i]
+    fig = plt.figure(figsize=(13.6, 5.0))
+    ax = fig.add_axes([0.0, 0.04, 0.36, 0.84])
+    ax.scatter(ref[:, 0], ref[:, 1], s=2, color=FAINT)
+    path = np.array([snaps[j].numpy()[i] for j in range(50, -1, -1)])
+    ax.plot(path[:51 - k, 0], path[:51 - k, 1], color=PURPLE, lw=1.6)
+    ax.plot(path[50 - k:, 0], path[50 - k:, 1], color=PURPLE, lw=1.2, ls=":")
+    ax.plot(*path[0], "o", color=GREY, ms=7)
+    ax.plot(*path[-1], "o", color=RED, ms=7)
+    ax.annotate("", g, xt, arrowprops=dict(arrowstyle="-|>", color=AMBER, lw=2, ls="--"))
+    ax.plot(*xt, "o", color=PURPLE, ms=10)
+    ax.plot(*g, "*", color=AMBER, ms=18)
+    ax.text(xt[0] + 0.05, xt[1] + 0.22, "$x_t$", fontsize=16, color=PURPLE)
+    ax.text(g[0] + 0.25, g[1] - 0.05, r"guess $\hat x_0$", fontsize=14, color=AMBER)
+    ax.text(*(path[0] + [-0.2, -0.4]), "start", fontsize=11, color=GREY)
+    ax.text(*(path[-1] + [-0.75, 0.05]), "end", fontsize=11, color=RED)
+    ax.set_xlim(-3.3, 3.3); ax.set_ylim(-3.3, 3.3); ax.set_aspect("equal"); ax.axis("off")
+    ax.set_title("2D toy: one sample, step 25 / 50 (dotted: the rest of its path)", fontsize=11)
+    for j, (name, lab, col) in enumerate((("traj_noisy_6", "$x_t$ (decoded)", PURPLE),
+                                          ("traj_x0_6", r"guess $\hat x_0$ (decoded)", AMBER))):
+        a = fig.add_axes([0.37 + j * 0.2, 0.3, 0.19, 0.58])
+        a.imshow(raw(name)); a.set_xticks([]); a.set_yticks([])
+        for sp in a.spines.values():
+            sp.set_color(col); sp.set_linewidth(2.5)
+        a.set_title(lab, fontsize=13, color=col)
+    t = fig.add_axes([0.37, 0.0, 0.62, 0.27]); t.axis("off")
+    t.text(0.0, 0.92, "Stable Diffusion, step 6 / 25", fontsize=11, color=GREY, va="top")
+    t.text(0.0, 0.6, r"$x_t$: where the sampler is: the image plus the noise still to remove",
+           fontsize=12, color=PURPLE, va="top")
+    t.text(0.0, 0.32, r"$\hat x_0 = (x_t - \sqrt{1-\bar\alpha_t}\,\hat\varepsilon)/"
+           r"\sqrt{\bar\alpha_t}$: where the network thinks it ends (remove ALL the noise)",
+           fontsize=12, color=AMBER, va="top")
+    t.text(0.0, 0.04, r"one step: go towards $\hat x_0$, then put back a smaller part of "
+           r"$\hat\varepsilon$", fontsize=12, va="top")
+    tx = fig.add_axes([0.8, 0.3, 0.2, 0.58]); tx.axis("off")
+    tx.text(0.05, 0.5, "$x_t$ is noisy, but it is\nthe real state we carry.\n\n"
+            "$\\hat x_0$ is clean but blurry:\nan average of all the\nimages still possible.",
+            fontsize=12, va="center", linespacing=1.5)
+    fig.suptitle(r"Two different things at every step: the current state $x_t$ and the guess "
+                 r"$\hat x_0$", fontsize=15, y=1.0)
+    save(fig, out, "x0_explain")
+
+
+def fig_x0_toy(out: Path) -> None:
+    snaps, guesses, _ = _train_toy()
+    keys = [48, 40, 30, 20, 10]
+    n, idx = 400, [3, 7, 11, 19, 23, 31, 42, 57]
+    ref = swiss_roll(2000)
+    fig, axes = plt.subplots(2, len(keys) + 1, figsize=(12.6, 4.4))
+    for j, k in enumerate(keys):
+        x, g = snaps[k].numpy()[:n], guesses[k].numpy()[:n]
+        top, bot = axes[0, j], axes[1, j]
+        top.scatter(x[:, 0], x[:, 1], s=3, color=PURPLE, alpha=0.6)
+        bot.scatter(ref[:, 0], ref[:, 1], s=1.5, color=FAINT)
+        for i in idx:
+            bot.plot([x[i, 0], g[i, 0]], [x[i, 1], g[i, 1]], color=GREY, lw=0.7)
+        bot.scatter(g[:, 0], g[:, 1], s=3, color=AMBER, alpha=0.7)
+        top.set_title(f"step {50 - k} / 50", fontsize=12)
+    # last column: full paths of a few samples
+    steps = list(range(48, 0, -1))
+    xs = np.stack([snaps[k].numpy()[idx] for k in [50] + steps + [0]])
+    gs = np.stack([guesses[k].numpy()[idx] for k in steps])
+    top, bot = axes[0, -1], axes[1, -1]
+    for ax_, P, col in ((top, xs, PURPLE), (bot, gs, AMBER)):
+        ax_.scatter(ref[:, 0], ref[:, 1], s=1.5, color=FAINT)
+        for i in range(P.shape[1]):
+            ax_.plot(P[:, i, 0], P[:, i, 1], color=col, lw=1.1, alpha=0.9)
+            ax_.plot(*P[0, i], "o", color=GREY, ms=3.5)
+            ax_.plot(*P[-1, i], "o", color=RED, ms=3.5)
+    top.set_title("full paths", fontsize=12)
+    for ax in axes.flat:
+        ax.set_xlim(-3.3, 3.3); ax.set_ylim(-3.3, 3.3); ax.set_aspect("equal")
+        ax.set_xticks([]); ax.set_yticks([])
+    axes[0, 0].set_ylabel("$x_t$", fontsize=13)
+    axes[1, 0].set_ylabel(r"guess $\hat x_0$", fontsize=13)
+    axes[1, -1].set_xlabel("grey: start, red: end", fontsize=10)
+    fig.suptitle(r"$x_t$ moves slowly; the guess $\hat x_0$ reaches the data early "
+                 r"(grey segments: $x_t \to \hat x_0$)", fontsize=14, y=1.01)
+    fig.tight_layout()
+    save(fig, out, "x0_toy")
 
 
 def fig_trajectory(out: Path) -> None:
@@ -355,6 +451,82 @@ def fig_unet(out: Path) -> None:
     ax.text(0.5, 0.95, "The denoiser of Stable Diffusion: a U-Net with attention",
             ha="center", fontsize=15)
     save(fig, out, "unet")
+
+
+def fig_clip_train(out: Path) -> None:
+    ims = [raw("fox"), raw("lighthouse"), raw("mix_0"), raw("pulid_face")]
+    caps = ['"a fox in\nthe snow"', '"a lighthouse\non a cliff"', '"a castle\nby the sea"',
+            '"a woman with\nred hair"']
+    fig, ax = plt.subplots(figsize=(12.6, 6.5))
+    ax.set_xlim(0, 20); ax.set_ylim(0, 10.2); ax.set_aspect("equal"); ax.axis("off")
+    n, ch, cw, gx, gy = 4, 1.7, 2.0, 5.3, 0.3      # rows, cell height/width, grid origin
+    for i in range(n):
+        yc = gy + (n - 1 - i + 0.5) * ch
+        ax.imshow(ims[i], extent=(0.1, 1.6, yc - 0.75, yc + 0.75))
+        ax.text(4.6, yc, f"$I_{i + 1}$", ha="center", va="center", fontsize=14, color=BLUE)
+        arrow(ax, (1.7, yc), (2.3, yc), color=BLUE, ms=10)
+        xc = gx + (i + 0.5) * cw
+        ax.text(xc, 8.95, caps[i], ha="center", va="center", fontsize=10)
+        ax.text(xc, gy + n * ch + 0.45, f"$T_{i + 1}$", ha="center", va="center",
+                fontsize=14, color=RED)
+        for j in range(n):
+            diag = i == j
+            ax.add_patch(Rectangle((gx + j * cw, gy + (n - 1 - i) * ch), cw, ch,
+                                   facecolor=GREEN if diag else FAINT, alpha=0.8 if diag else 1,
+                                   edgecolor="white", lw=2))
+            ax.text(gx + (j + 0.5) * cw, gy + (n - 1 - i + 0.5) * ch,
+                    f"$I_{i + 1}\\cdot T_{j + 1}$", ha="center", va="center", fontsize=11,
+                    color="white" if diag else GREY)
+    ax.add_patch(FancyBboxPatch((2.4, gy), 1.5, n * ch, boxstyle="round,pad=0,rounding_size=0.2",
+                                facecolor="white", edgecolor=BLUE, lw=1.8))
+    ax.text(3.15, gy + n * ch / 2, "image\nencoder", ha="center", va="center", fontsize=11,
+            color=BLUE, rotation=90)
+    arrow(ax, (3.9, gy + n * ch / 2), (4.3, gy + n * ch / 2), color=BLUE, ms=10)
+    ax.add_patch(FancyBboxPatch((gx, 7.95), n * cw, 0.42, boxstyle="round,pad=0,rounding_size=0.15",
+                                facecolor="white", edgecolor=RED, lw=1.8))
+    ax.text(gx + n * cw / 2, 8.16, "text encoder", ha="center", va="center", fontsize=11,
+            color=RED)
+    tx = gx + n * cw + 0.6
+    ax.text(tx, 6.4, "Contrastive training on 400 M\n(image, caption) pairs from the web:",
+            fontsize=12, va="center", linespacing=1.5)
+    ax.text(tx, 4.7, "• matching pairs: high dot product\n  (the diagonal)", fontsize=12,
+            va="center", color=GREEN, linespacing=1.5)
+    ax.text(tx, 3.4, "• all the other pairs: low", fontsize=12, va="center", color=GREY)
+    ax.text(tx, 1.8, "→ images and texts live in\n   the same vector space", fontsize=12,
+            va="center", linespacing=1.5)
+    ax.text(10, 9.85, "CLIP: two encoders trained to match images and captions",
+            ha="center", fontsize=15)
+    save(fig, out, "clip_train")
+
+
+def fig_clip_sd(out: Path) -> None:
+    fig, ax = plt.subplots(figsize=WIDE)
+    blank(ax)
+    box(ax, (0.1, 0.7), 0.16, 0.13, '"a red fox sitting\nin a snowy forest"', ec=GREY, fs=10)
+    box(ax, (0.29, 0.7), 0.12, 0.13, "tokenizer", ec=GREY, fs=11)
+    toks = ["<start>", "a", "red", "fox", "sitting", "…", "<end>", "<pad>", "…"]
+    for i, t in enumerate(toks):
+        ax.text(0.39 + i * 0.033, 0.7, t, rotation=90, ha="center", va="center", fontsize=8,
+                color=INK if t not in ("<pad>", "…") else GREY)
+    ax.text(0.52, 0.86, "77 tokens (padded)", ha="center", fontsize=10, color=GREY)
+    box(ax, (0.8, 0.7), 0.17, 0.15, "CLIP text encoder\n(transformer, 123 M)", ec=RED, fs=11)
+    arrow(ax, (0.18, 0.7), (0.23, 0.7)); arrow(ax, (0.35, 0.7), (0.375, 0.7))
+    arrow(ax, (0.665, 0.7), (0.71, 0.7))
+    # token vectors
+    for i in range(10):
+        ax.add_patch(Rectangle((0.56 + i * 0.022, 0.28), 0.016, 0.17, facecolor=RED,
+                               alpha=0.25 + 0.05 * (i % 4), edgecolor=RED, lw=0.6))
+    ax.text(0.67, 0.25, "77 × 768 vectors: one per token",
+            ha="center", va="top", fontsize=11, linespacing=1.4)
+    arrow(ax, (0.8, 0.62), (0.7, 0.47), color=RED)
+    box(ax, (0.24, 0.33), 0.25, 0.2, "U-Net cross-attention\nqueries: image regions\n"
+        "keys, values: the 77 vectors", ec=PURPLE, fs=11)
+    arrow(ax, (0.55, 0.33), (0.37, 0.33), color=RED)
+    ax.text(0.5, 0.95, "In Stable Diffusion: only the CLIP text encoder, frozen",
+            ha="center", fontsize=15)
+    ax.text(0.5, 0.03, "IP-Adapter uses the CLIP image encoder.",
+            ha="center", fontsize=11, color=GREY)
+    save(fig, out, "clip_sd")
 
 
 def fig_cfg_formula(out: Path) -> None:
@@ -441,6 +613,37 @@ def fig_vae_loss(out: Path) -> None:
           suptitle="The VAE is lossy: small text and fine patterns do not survive")
 
 
+def _lum(im: np.ndarray) -> np.ndarray:
+    return im[..., :3].astype(float) @ np.array([0.299, 0.587, 0.114])
+
+
+def fig_vae_loss2(out: Path) -> None:
+    fig, axes = plt.subplots(2, 3, figsize=(9.6, 6.4))
+    lim = 64
+    for k, name in enumerate(("painting", "books")):
+        orig, dec = raw(name), raw(f"vae_{name}")
+        d = _lum(dec) - _lum(orig)
+        ax = axes[k]
+        ax[0].imshow(orig); ax[1].imshow(dec)
+        hm = ax[2].imshow(d, cmap="bwr", vmin=-lim, vmax=lim)
+        ax[0].set_ylabel("painting" if k == 0 else "photo", fontsize=13)
+        ax[2].set_xlabel(f"mean |error| = {np.abs(d).mean():.1f} / 255", fontsize=10,
+                         color=GREY)
+    for j, t in enumerate(["original", "encode → decode", "difference (brightness)"]):
+        axes[0, j].set_title(t, fontsize=13)
+    for ax in axes.flat:
+        ax.set_xticks([]); ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    fig.tight_layout(rect=(0, 0, 0.9, 0.95), h_pad=0.6)
+    cax = fig.add_axes([0.905, 0.3, 0.015, 0.4])
+    cb = fig.colorbar(hm, cax=cax, ticks=[-lim, 0, lim])
+    cb.ax.set_yticklabels(["darker", "same", "brighter"], fontsize=10)
+    fig.suptitle("The round trip redraws fine details: brush texture, small letters",
+                 fontsize=14, y=0.99)
+    save(fig, out, "vae_loss2")
+
+
 def fig_pipeline(out: Path) -> None:
     fig, ax = plt.subplots(figsize=WIDE)
     blank(ax)
@@ -480,9 +683,8 @@ def fig_inpaint(out: Path) -> None:
     lh = raw("lighthouse").copy()
     m = lh.copy()
     m[80:220, 320:460] = (m[80:220, 320:460] * 0.3 + np.array([255, 255, 255]) * 0.7)
-    strip([lh, m, raw("inpaint_model"), raw("inpaint_noisemask_1")],
-          ["input", "mask", "inpainting model", "normal model + noise mask"], out,
-          "inpaint", figsize=(11, 3.2),
+    strip([lh, m, raw("inpaint_model")], ["input", "mask", "inpainting model"], out,
+          "inpaint", figsize=(9, 3.4),
           suptitle='Inpainting: only the masked area is regenerated ("a stone castle tower")')
 
 
@@ -517,7 +719,7 @@ def fig_pulid(out: Path) -> None:
 # =====================================================================================
 
 # ComfyUI's colours for each data type
-TYPE_COL = {"MODEL": "#b39ddb", "CLIP": "#ffd500", "VAE": "#ff6e6e",
+TYPE_COL = {"STRING": "#8bc34a", "MODEL": "#b39ddb", "CLIP": "#ffd500", "VAE": "#ff6e6e",
             "CONDITIONING": "#ffa931", "LATENT": "#ff9cf9", "IMAGE": "#64b5f6",
             "MASK": "#81c784", "CONTROL_NET": "#00d78d", "IPADAPTER": "#b39ddb",
             "PULID": "#e0e0e0", "EVA_CLIP": "#e0e0e0", "FACEANALYSIS": "#e0e0e0"}
@@ -606,9 +808,18 @@ KS_IN = [("model", "MODEL"), ("positive", "CONDITIONING"), ("negative", "CONDITI
          ("latent_image", "LATENT")]
 
 
+def _shape_nodes(ax, x, top, src: N, src_out: str):
+    sh = N(ax, x, top, "Tensor Shape", ins=[("source", "*")], outs=[("shape", "STRING")],
+           w=3.2, highlight=True)
+    pt = N(ax, x + 3.8, top, "Preview as Text", ins=[("source", "*")], w=3.2,
+           highlight=True)
+    link(ax, src, src_out, sh, "source"); link(ax, sh, "shape", pt, "source")
+    return sh, pt
+
+
 def fig_wf_txt2img(out: Path) -> None:
     fig, ax = canvas(20, 9.2)
-    ck, pos, neg = _base_nodes(ax)
+    ck, pos, neg = _base_nodes(ax, pos_text="a teddy bear made of knitted wool…")
     lat = N(ax, 4.3, 3.8, "Empty Latent Image", outs=[("LATENT", "LATENT")],
             widgets=["width 512", "height 512", "batch_size 1"])
     ks = N(ax, 8.8, 8.6, "KSampler", ins=KS_IN, outs=[("LATENT", "LATENT")],
@@ -621,8 +832,11 @@ def fig_wf_txt2img(out: Path) -> None:
     link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", sv, "images")
+    _shape_nodes(ax, 8.8, 2.6, lat, "LATENT")
     note(ax, 12.9, 6.6, "double-click on the canvas to search a node;\ndrag from an output "
          "dot to an input dot\nof the same colour to link them", color=GREY)
+    note(ax, 8.8, 0.9, "question 2: plug Tensor Shape into the latent, then into an IMAGE",
+         color=GREY)
     save(fig, out, "wf_txt2img", pad=False)
 
 
@@ -685,7 +899,7 @@ def fig_wf_vae(out: Path) -> None:
     ck = N(ax, 0, 6.6, "Load Checkpoint", outs=[("MODEL", "MODEL"), ("CLIP", "CLIP"),
                                                 ("VAE", "VAE")], widgets=["dreamshaper8"])
     li = N(ax, 0, 3.6, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
-           widgets=["testcard.png"])
+           widgets=["your photo"])
     enc = N(ax, 4.6, 6.6, "VAE Encode", ins=[("pixels", "IMAGE"), ("vae", "VAE")],
             outs=[("LATENT", "LATENT")])
     dec = N(ax, 8.8, 6.6, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
@@ -693,21 +907,77 @@ def fig_wf_vae(out: Path) -> None:
     bl = N(ax, 12.8, 6.6, "Image Blend", ins=[("image1", "IMAGE"), ("image2", "IMAGE")],
            outs=[("IMAGE", "IMAGE")], widgets=["blend_factor 1.0", "blend_mode difference"])
     p1 = N(ax, 16.6, 6.6, "Preview Image", ins=[("images", "IMAGE")], w=3.0)
-    p2 = N(ax, 12.8, 3.2, "Preview Image", ins=[("images", "IMAGE")], w=3.0)
+    p2 = N(ax, 16.6, 4.5, "Preview Image", ins=[("images", "IMAGE")], w=3.0)
     link(ax, li, "IMAGE", enc, "pixels"); link(ax, ck, "VAE", enc, "vae")
     link(ax, enc, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", bl, "image1"); link(ax, li, "IMAGE", bl, "image2")
     link(ax, bl, "IMAGE", p1, "images"); link(ax, dec, "IMAGE", p2, "images")
-    note(ax, 4.6, 1.9, "no KSampler: no diffusion at all,\njust image → latent → image",
+    _shape_nodes(ax, 8.8, 2.5, enc, "LATENT")
+    note(ax, 4.0, 1.6, "no KSampler: no diffusion at all,\njust image → latent → image",
          color=GREY)
     save(fig, out, "wf_vae", pad=False)
+
+
+def fig_wf_regions(out: Path) -> None:
+    fig, ax = canvas(27.6, 12.6)
+    ck = N(ax, 0, 9.8, "Load Checkpoint", outs=[("MODEL", "MODEL"), ("CLIP", "CLIP"),
+                                                ("VAE", "VAE")], widgets=["dreamshaper8"])
+    a = N(ax, 4.3, 12.2, "CLIP Text Encode", ins=[("clip", "CLIP")],
+          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(left) a snowy forest…"])
+    b = N(ax, 4.3, 10.0, "CLIP Text Encode", ins=[("clip", "CLIP")],
+          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(right) a sunny beach…"])
+    neg = N(ax, 4.3, 7.8, "CLIP Text Encode", ins=[("clip", "CLIP")],
+            outs=[("CONDITIONING", "CONDITIONING")], widgets=["(negative) blurry, low…"])
+    s0 = N(ax, 0, 5.4, "SolidMask", outs=[("MASK", "MASK")],
+           widgets=["value 0.0", "512 × 512"], w=3.0)
+    s1 = N(ax, 0, 3.0, "SolidMask", outs=[("MASK", "MASK")],
+           widgets=["value 1.0", "256 × 512"], w=3.0)
+    mc = N(ax, 4.3, 5.4, "MaskComposite", ins=[("destination", "MASK"), ("source", "MASK")],
+           outs=[("MASK", "MASK")], widgets=["x 0, y 0", "operation add"], highlight=True)
+    inv = N(ax, 4.3, 2.8, "MaskComposite", ins=[("destination", "MASK"), ("source", "MASK")],
+            outs=[("MASK", "MASK")], widgets=["x 256, y 0", "operation add"], highlight=True)
+    sa = N(ax, 8.7, 12.2, "Conditioning (Set Mask)",
+           ins=[("conditioning", "CONDITIONING"), ("mask", "MASK")],
+           outs=[("CONDITIONING", "CONDITIONING")],
+           widgets=["strength 1.0", "set_cond_area default"], w=3.9, highlight=True)
+    sb = N(ax, 8.7, 9.0, "Conditioning (Set Mask)",
+           ins=[("conditioning", "CONDITIONING"), ("mask", "MASK")],
+           outs=[("CONDITIONING", "CONDITIONING")],
+           widgets=["strength 1.0", "set_cond_area default"], w=3.9, highlight=True)
+    cb = N(ax, 13.2, 11.6, "Conditioning (Combine)",
+           ins=[("conditioning_1", "CONDITIONING"), ("conditioning_2", "CONDITIONING")],
+           outs=[("CONDITIONING", "CONDITIONING")], w=3.9, highlight=True)
+    lat = N(ax, 13.2, 6.8, "Empty Latent Image", outs=[("LATENT", "LATENT")],
+            widgets=["512 × 512"])
+    ks = N(ax, 17.6, 12.2, "KSampler", ins=KS_IN, outs=[("LATENT", "LATENT")],
+           widgets=["seed 1", "steps 20, cfg 7"])
+    dec = N(ax, 21.4, 12.2, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
+            outs=[("IMAGE", "IMAGE")], w=2.9)
+    pv = N(ax, 24.7, 12.2, "Save Image", ins=[("images", "IMAGE")], w=2.8)
+    for n in (a, b, neg):
+        link(ax, ck, "CLIP", n, "clip")
+    link(ax, s0, "MASK", mc, "destination"); link(ax, s1, "MASK", mc, "source")
+    link(ax, s0, "MASK", inv, "destination"); link(ax, s1, "MASK", inv, "source")
+    link(ax, a, "CONDITIONING", sa, "conditioning"); link(ax, mc, "MASK", sa, "mask")
+    link(ax, b, "CONDITIONING", sb, "conditioning"); link(ax, inv, "MASK", sb, "mask")
+    link(ax, sa, "CONDITIONING", cb, "conditioning_1")
+    link(ax, sb, "CONDITIONING", cb, "conditioning_2")
+    link(ax, ck, "MODEL", ks, "model"); link(ax, cb, "CONDITIONING", ks, "positive")
+    link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
+    link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
+    link(ax, dec, "IMAGE", pv, "images")
+    note(ax, 13.2, 3.6, "MaskComposite pastes the white 256 × 512 mask on the\nblack "
+         "512 × 512 one: at x = 0 the left half, at x = 256\nthe right half. "
+         "Each prompt only acts where its mask is 1.",
+         color=GREY)
+    save(fig, out, "wf_regions", pad=False)
 
 
 def fig_wf_img2img(out: Path) -> None:
     fig, ax = canvas(20, 9.6)
     ck, pos, neg = _base_nodes(ax, pos_text="oil painting of a lighthouse…")
     li = N(ax, 0, 3.4, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
-           widgets=["your image (or shapes.png)"])
+           widgets=["your image (or drawing)"])
     enc = N(ax, 4.3, 3.6, "VAE Encode", ins=[("pixels", "IMAGE"), ("vae", "VAE")],
             outs=[("LATENT", "LATENT")], highlight=True)
     ks = N(ax, 8.8, 8.6, "KSampler", ins=KS_IN, outs=[("LATENT", "LATENT")],
@@ -727,44 +997,58 @@ def fig_wf_img2img(out: Path) -> None:
 
 
 def fig_wf_midway(out: Path) -> None:
-    fig, ax = canvas(29, 10.6)
-    ax.set_ylim(1.4, 10.6)
-    ck, pos, neg = _base_nodes(ax)
-    lat = N(ax, 4.3, 3.8, "Empty Latent Image", outs=[("LATENT", "LATENT")],
+    fig, ax = canvas(27.4, 16.2)
+    ax.set_ylim(4.0, 16.2)
+    ck = N(ax, 0, 13.4, "Load Checkpoint", outs=[("MODEL", "MODEL"), ("CLIP", "CLIP"),
+                                                 ("VAE", "VAE")], widgets=["dreamshaper8"])
+    pos = N(ax, 4.3, 15.6, "CLIP Text Encode", ins=[("clip", "CLIP")],
+            outs=[("CONDITIONING", "CONDITIONING")], widgets=["(positive) a lighthouse…"])
+    neg = N(ax, 4.3, 13.3, "CLIP Text Encode", ins=[("clip", "CLIP")],
+            outs=[("CONDITIONING", "CONDITIONING")], widgets=["(negative) blurry, low…"])
+    link(ax, ck, "CLIP", pos, "clip"); link(ax, ck, "CLIP", neg, "clip")
+    lat = N(ax, 4.3, 10.9, "Empty Latent Image", outs=[("LATENT", "LATENT")],
             widgets=["512 × 512, batch 1"])
-    k1 = N(ax, 8.8, 10.2, "KSampler (Advanced) #1", ins=KS_IN, outs=[("LATENT", "LATENT")],
-           widgets=["add_noise enable", "steps 25", "start_at_step 0", "end_at_step  k",
-                    "return_with_leftover_noise disable"], w=3.9, highlight=True)
-    d1 = N(ax, 13.4, 10.2, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
+    k1 = N(ax, 8.8, 15.6, "KSampler (Advanced) #1", ins=KS_IN, outs=[("LATENT", "LATENT")],
+           widgets=["add_noise enable", "noise_seed 1 (fixed)", "steps 25", "start_at_step 0",
+                    "end_at_step  k", "return_with_leftover_noise disable"], w=3.9,
+           highlight=True)
+    d1 = N(ax, 13.3, 15.6, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
            outs=[("IMAGE", "IMAGE")], w=3.0)
-    st = N(ax, 13.4, 7.6, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
-           widgets=["stripes.png"], w=3.0)
-    inv = N(ax, 13.4, 4.9, "InvertMask", ins=[("mask", "MASK")], outs=[("MASK", "MASK")],
-            w=3.0)
-    cm = N(ax, 17.2, 10.2, "ImageCompositeMasked",
-           ins=[("destination", "IMAGE"), ("source", "IMAGE"), ("mask", "MASK")],
-           outs=[("IMAGE", "IMAGE")], widgets=["x 0, y 0"], w=3.6, highlight=True)
-    e2 = N(ax, 21.6, 10.2, "VAE Encode", ins=[("pixels", "IMAGE"), ("vae", "VAE")],
+    s1 = N(ax, 17.0, 15.6, "Save Image", ins=[("images", "IMAGE")],
+           widgets=["prefix: name_draft"], w=3.0)
+    # the manual step
+    ax.add_patch(FancyBboxPatch((20.6, 12.2), 4.2, 3.4, boxstyle="round,pad=0,rounding_size=0.2",
+                                facecolor="#fff8e6", edgecolor=AMBER, lw=1.8, ls="--"))
+    ax.text(22.7, 13.9, "BY HAND\n\nsave the draft; with a\nbig soft brush, paint\n"
+            "the sky orange-red,\n~60 % opacity;\nsave as PNG", ha="center", va="center", fontsize=9.5,
+            color=INK, linespacing=1.3)
+    arrow(ax, (20.05, 15.0), (20.55, 15.0), color=AMBER, lw=2)
+    li = N(ax, 8.8, 9.4, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
+           widgets=["your painted draft"], w=3.0, highlight=True)
+    arrow(ax, (21.0, 12.15), (11.0, 9.5), color=AMBER, lw=2, rad=-0.1)
+    e2 = N(ax, 12.5, 8.2, "VAE Encode", ins=[("pixels", "IMAGE"), ("vae", "VAE")],
            outs=[("LATENT", "LATENT")], w=3.0)
-    k2 = N(ax, 21.6, 7.6, "KSampler (Advanced) #2", ins=KS_IN, outs=[("LATENT", "LATENT")],
-           widgets=["add_noise enable", "steps 25", "start_at_step  k", "end_at_step 25"],
-           w=3.9, highlight=True)
-    d2 = N(ax, 25.9, 7.6, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
-           outs=[("IMAGE", "IMAGE")], w=2.9)
-    pv = N(ax, 17.2, 6.8, "Preview Image", ins=[("images", "IMAGE")], w=3.0)
+    k2 = N(ax, 16.2, 9.4, "KSampler (Advanced) #2", ins=KS_IN, outs=[("LATENT", "LATENT")],
+           widgets=["add_noise enable", "noise_seed 2", "steps 25", "start_at_step  k",
+                    "end_at_step 25"], w=3.9, highlight=True)
+    d2 = N(ax, 20.7, 9.4, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
+           outs=[("IMAGE", "IMAGE")], w=3.0)
+    s2 = N(ax, 24.3, 9.4, "Save Image", ins=[("images", "IMAGE")], w=2.9)
     link(ax, ck, "MODEL", k1, "model"); link(ax, pos, "CONDITIONING", k1, "positive")
     link(ax, neg, "CONDITIONING", k1, "negative"); link(ax, lat, "LATENT", k1, "latent_image")
     link(ax, k1, "LATENT", d1, "samples"); link(ax, ck, "VAE", d1, "vae")
-    link(ax, d1, "IMAGE", cm, "destination"); link(ax, st, "IMAGE", cm, "source")
-    link(ax, st, "MASK", inv, "mask"); link(ax, inv, "MASK", cm, "mask")
-    link(ax, cm, "IMAGE", e2, "pixels"); link(ax, ck, "VAE", e2, "vae")
-    link(ax, cm, "IMAGE", pv, "images")
+    link(ax, d1, "IMAGE", s1, "images")
+    link(ax, li, "IMAGE", e2, "pixels"); link(ax, ck, "VAE", e2, "vae")
     link(ax, ck, "MODEL", k2, "model"); link(ax, pos, "CONDITIONING", k2, "positive")
     link(ax, neg, "CONDITIONING", k2, "negative"); link(ax, e2, "LATENT", k2, "latent_image")
     link(ax, k2, "LATENT", d2, "samples"); link(ax, ck, "VAE", d2, "vae")
-    note(ax, 21.6, 3.1, "#1 draws a draft until step k, we paint on it,\n"
-         "#2 adds back the noise of step k and finishes.\nUse the same k in both samplers.",
-         color=GREY)
+    link(ax, d2, "IMAGE", s2, "images")
+    ax.text(0.0, 16.0, "RUN 1", fontsize=13, weight="bold", color=PURPLE)
+    ax.text(0.0, 8.7, "RUN 2  (after painting) →", fontsize=13, weight="bold",
+            color=PURPLE)
+    note(ax, 0.0, 8.0, "#1 draws a draft until step k (its guess of the final image).\n"
+         "#2 adds back the noise of step k to your painted draft and finishes.\n"
+         "Use the same k in both samplers.", color=GREY)
     save(fig, out, "wf_midway", pad=False)
 
 
@@ -795,9 +1079,9 @@ def fig_wf_inpaint(out: Path) -> None:
 
 def fig_wf_controlnet(out: Path) -> None:
     fig, ax = canvas(24, 10.0)
-    ck, pos, neg = _base_nodes(ax, pos_text="a lighthouse… made of lego bricks")
+    ck, pos, neg = _base_nodes(ax, pos_text="a superhero in a red and blue…")
     li = N(ax, 0, 3.4, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
-           widgets=["your image"])
+           widgets=["your photo (a pose)"], highlight=True)
     cy = N(ax, 4.3, 3.6, "Canny", ins=[("image", "IMAGE")], outs=[("IMAGE", "IMAGE")],
            widgets=["low_threshold 0.2", "high_threshold 0.5"])
     ax.set_ylim(-0.6, 10.0)
@@ -834,7 +1118,7 @@ def fig_wf_ipadapter(out: Path) -> None:
            outs=[("MODEL", "MODEL"), ("ipadapter", "IPADAPTER")],
            widgets=["preset PLUS (high strength)"], w=3.9, highlight=True)
     li = N(ax, 0, 3.0, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
-           widgets=["fox.png (image prompt)"])
+           widgets=["your teddy (exercise 1)"])
     ip = N(ax, 8.9, 3.9, "IPAdapter", ins=[("model", "MODEL"), ("ipadapter", "IPADAPTER"),
                                            ("image", "IMAGE")],
            outs=[("MODEL", "MODEL")], widgets=["weight 0.0 … 1.0", "start_at 0, end_at 1",
@@ -906,34 +1190,64 @@ def fig_sol_mix(out: Path) -> None:
 def fig_sol_shapes(out: Path) -> None:
     ds = ["0.5", "0.65", "0.8", "0.9"]
     inp = np.asarray(Image.open(RAW.parent.parent / "inputs" / "shapes.png").convert("RGB"))
-    strip([inp] + [raw(f"shapes_{d}") for d in ds] + [raw("shapes_1")],
-          ["shapes.png"] + [f"denoise = {d}" for d in ds] + ["empty latent"], out,
-          "sol_shapes", figsize=(12.6, 2.9),
-          suptitle='"a medieval castle with a red roof on a green hill, sunny sky"')
+    strip([inp] + [raw(f"castle_{d}") for d in ds] + [raw("castle_empty")],
+          ["example drawing"] + [f"denoise = {d}" for d in ds] + ["empty latent"], out,
+          "sol_shapes", figsize=(12.6, 2.9), suptitle='Prompt: just "a castle"')
+
+
+def fig_sol_cfg(out: Path) -> None:
+    ks = [1, 2, 4, 7, 12, 20]
+    strip([raw(f"teddy_cfg_{k}") for k in ks], [f"cfg = {k}" for k in ks], out, "sol_cfg",
+          figsize=(12.6, 2.6))
+
+
+def fig_sol_steps(out: Path) -> None:
+    ks = [1, 2, 4, 8, 16, 32]
+    strip([raw(f"teddy_steps_{k}") for k in ks], [f"{k} step" + ("s" if k > 1 else "")
+                                                  for k in ks], out, "sol_steps",
+          figsize=(12.6, 2.6))
+
+
+def fig_sol_regions(out: Path) -> None:
+    m = raw("regions_mask_left").copy()
+    m[:4], m[-4:], m[:, :4], m[:, -4:] = 150, 150, 150, 150
+    strip([m, raw("regions_seed1"), raw("regions_seed2"),
+           raw("regions_seed3"), raw("regions_oneprompt")],
+          ["left mask", "seed 1", "seed 2", "seed 3", "one prompt, no masks"], out,
+          "sol_regions", figsize=(12.6, 2.9), fs=11,
+          suptitle='left: "a snowy forest in winter"   right: "a sunny beach with palm trees"')
 
 
 def fig_sol_midway(out: Path) -> None:
-    ks = [2, 5, 8, 12, 18]
-    fig, axes = plt.subplots(2, len(ks), figsize=(11, 4.8))
+    ks = [2, 5, 8, 12]
+    fig, axes = plt.subplots(2, len(ks), figsize=(9.2, 4.9))
     for j, k in enumerate(ks):
-        for i, pre in enumerate(("midway_draft", "midway_final")):
+        for i, pre in enumerate(("sunset_draft_170", "sunset_final_170")):
             ax = axes[i, j]
             ax.imshow(raw(f"{pre}_{k}")); ax.set_xticks([]); ax.set_yticks([])
             for sp in ax.spines.values():
                 sp.set_visible(False)
-        axes[0, j].set_title(f"edit at step {k}/25", fontsize=12)
-    axes[0, 0].set_ylabel("edited draft", fontsize=12)
+        axes[0, j].set_title(f"painted at step {k}/25", fontsize=12)
+    axes[0, 0].set_ylabel("painted draft", fontsize=12)
     axes[1, 0].set_ylabel("final image", fontsize=12)
     fig.tight_layout()
     save(fig, out, "sol_midway", pad=False)
 
 
+def fig_sol_inpaint(out: Path) -> None:
+    strip([raw("lighthouse"), raw("inpaint_model"), raw("inpaint_noisemask_1"),
+           raw("inpaint_noisemask_0.6")],
+          ["input", "inpainting model", "normal model, denoise 1", "normal model, denoise 0.6"],
+          out, "sol_inpaint", figsize=(11, 3.2), fs=11)
+
+
 def fig_sol_controlnet(out: Path) -> None:
-    ks = [("s0.4_e1", "strength 0.4"), ("s0.7_e1", "strength 0.7"),
-          ("s1_e0.3", "end_percent 0.3"), ("s1_e0.6", "end_percent 0.6")]
-    strip([raw("controlnet_lego")] + [raw(f"extra_cn_{k}") for k, _ in ks],
-          ["strength 1, end 1"] + [t for _, t in ks], out, "sol_controlnet",
-          figsize=(12.6, 2.9), suptitle='"... made of lego bricks" with Canny ControlNet')
+    ks = [("s1_e1", "strength 1"), ("s0.7_e1", "strength 0.7"), ("s1_e0.5", "end_percent 0.5"),
+          ("nocn", "no ControlNet")]
+    strip([raw("pose_photo"), raw("hero_edges")] + [raw(f"hero_{k}") for k, _ in ks],
+          ["photo (the pose)", "Canny edges"] + [t for _, t in ks], out, "sol_controlnet",
+          figsize=(12.6, 2.9), fs=11,
+          suptitle='"a superhero in a red and blue suit with a cape, on a city rooftop at night"')
 
 
 def fig_sol_pulid(out: Path) -> None:
@@ -945,31 +1259,46 @@ def fig_sol_pulid(out: Path) -> None:
 
 
 def fig_sol_vae(out: Path) -> None:
-    inp = np.asarray(Image.open(RAW.parent.parent / "inputs" / "testcard.png").convert("RGB"))
-    d = raw("extra_vae_diff").astype(float)
-    strip([inp, raw("vae_testcard"), np.clip(d * 4, 0, 255).astype(np.uint8),
-           raw("vae_testcard_x10")],
-          ["testcard.png", "encode → decode", "difference (× 4)", "10 round trips"],
-          out, "sol_vae", figsize=(12, 3.3))
+    orig, dec = raw("books"), raw("vae_books")
+    d = _lum(dec) - _lum(orig)
+    fig, axes = plt.subplots(1, 3, figsize=(10, 3.6))
+    axes[0].imshow(orig); axes[1].imshow(dec)
+    hm = axes[2].imshow(d, cmap="bwr", vmin=-64, vmax=64)
+    for ax, t in zip(axes, ["your photo", "encode → decode", "difference (brightness)"]):
+        ax.set_title(t, fontsize=12); ax.set_xticks([]); ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    cb = fig.colorbar(hm, ax=axes[2], ticks=[-64, 0, 64], fraction=0.046)
+    cb.ax.set_yticklabels(["darker", "same", "brighter"], fontsize=9)
+    fig.tight_layout()
+    save(fig, out, "sol_vae", pad=False)
 
 
 def fig_sol_ipadapter(out: Path) -> None:
-    strip([raw("fox"), raw("ipadapter_noprompt"), raw("img2img_0.6"),
-           raw("ipadapter_nostyle_city"), raw("ipadapter_style_city")],
-          ["reference", "empty prompt, w 1", "style reference", '"a city street"',
-           '"a city street" + style transfer'], out, "sol_ipadapter", figsize=(12.6, 2.9),
-          fs=11)
+    ws = ["0", "0.4", "0.7", "1"]
+    strip([raw("teddy_base")] + [raw(f"ipteddy_dog_{w}") for w in ws] +
+          [raw("ipteddy_noprompt")],
+          ["image prompt"] + [f"weight = {w}" for w in ws] + ["empty text, w 1"], out,
+          "sol_ipadapter", figsize=(12.6, 2.9), fs=11,
+          suptitle='Text: "a dog sitting on a sofa in a living room"')
+
+
+def fig_sol_ipadapter_style(out: Path) -> None:
+    strip([raw("painting"), raw("ipteddy_style_city")],
+          ["style reference", '"a city street" + style transfer'], out,
+          "sol_ipadapter_style", figsize=(6.4, 3.4), fs=11)
 
 
 FIGURES = (
-    fig_samples, fig_forward_toy, fig_forward_image, fig_training, fig_reverse_toy,
-    fig_trajectory, fig_steps, fig_unet, fig_cfg_formula, fig_cfg, fig_latent,
-    fig_vae_loss, fig_pipeline, fig_img2img, fig_inpaint, fig_controlnet, fig_ipadapter,
+    fig_samples, fig_forward_toy, fig_forward_image, fig_training, fig_reverse_toy, fig_x0_explain, fig_x0_toy,
+    fig_trajectory, fig_steps, fig_clip_train, fig_clip_sd, fig_unet, fig_cfg_formula, fig_cfg, fig_latent,
+    fig_vae_loss, fig_vae_loss2, fig_pipeline, fig_img2img, fig_inpaint, fig_controlnet, fig_ipadapter,
     fig_pulid,
-    fig_wf_txt2img, fig_wf_trajectory, fig_wf_mix, fig_wf_vae, fig_wf_img2img,
+    fig_wf_txt2img, fig_wf_trajectory, fig_wf_mix, fig_wf_regions, fig_wf_vae, fig_wf_img2img,
     fig_wf_midway, fig_wf_inpaint, fig_wf_controlnet, fig_wf_ipadapter, fig_wf_pulid,
     fig_sol_mix, fig_sol_shapes, fig_sol_midway, fig_sol_controlnet, fig_sol_pulid,
-    fig_sol_vae, fig_sol_ipadapter,
+    fig_sol_vae, fig_sol_ipadapter, fig_sol_inpaint, fig_sol_cfg, fig_sol_steps,
+    fig_sol_regions, fig_sol_ipadapter_style,
 )
 
 
