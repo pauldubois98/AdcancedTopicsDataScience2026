@@ -101,6 +101,25 @@ C13_STEMS := bottleneck soft_lookup attention_example scaling self_attention \
 
 C13_FIGURES := $(foreach f,$(C13_STEMS),Course13/img/$(f).png)
 
+# Course14: composed from the raw images in Course14/img/raw/, which are generated once
+# on the ComfyUI server (lecture: make_figures_c14_comfy.py; practice:
+# make_figures_c14_practice_comfy.py). The figure scripts do not need the server.
+# Lecture figures: scripts/make_figures_c14.py
+C14_SLIDE_STEMS := samples forward_toy forward_image training reverse_toy x0_explain \
+             x0_toy trajectory steps clip_train clip_sd unet cfg_formula cfg latent \
+             vae_loss vae_loss2 pipeline img2img inpaint controlnet ipadapter pulid
+# Practice figures (wf_*: node graphs, sol_*: answers): scripts/make_figures_c14_practice.py
+C14_PRACTICE_STEMS := wf_shapes wf_txt2img wf_trajectory wf_mix wf_regions \
+             wf_regions_area wf_scene wf_vae wf_img2img wf_midway wf_inpaint \
+             wf_controlnet wf_openpose wf_ipadapter wf_pulid \
+             sol_mix sol_shapes sol_midway sol_controlnet sol_pulid sol_vae \
+             sol_ipadapter sol_inpaint sol_cfg sol_steps sol_regions sol_regions_more \
+             sol_ipadapter_style sol_openpose
+
+C14_SLIDE_FIGURES := $(foreach f,$(C14_SLIDE_STEMS),Course14/img/$(f).png)
+C14_PRACTICE_FIGURES := $(foreach f,$(C14_PRACTICE_STEMS),Course14/img/$(f).png)
+C14_FIGURES := $(C14_SLIDE_FIGURES) $(C14_PRACTICE_FIGURES)
+
 # CourseTS part 1 (structure): scripts/make_figures_cTS1.py
 CTS1_STEMS := ts_zoo iid_broken components eq_decomposition add_vs_mult \
              moving_average ma_edges classical_decomp loess_build \
@@ -134,9 +153,10 @@ CTS1_FIGURES := $(foreach f,$(CTS1_STEMS),CourseTS/img/$(f).png)
 CTS2_FIGURES := $(foreach f,$(CTS2_STEMS),CourseTS/img/$(f).png)
 
 .PHONY: slides figures clean-slides clean-figures
-slides: $(SLIDE_TARGETS)
+slides: $(SLIDE_TARGETS) Course14/comfyui_practice.md Course14/comfyui_practice.pdf \
+        Course14/comfyui_practice-solutions.pdf
 
-figures: $(C01_FIGURES) $(C02_FIGURES) $(C03_FIGURES) $(C04_FIGURES) $(C06_FIGURES) $(C09_FIGURES) $(C10_FIGURES) $(C11_FIGURES) $(C13_FIGURES) $(CTS1_FIGURES) $(CTS2_FIGURES)
+figures: $(C01_FIGURES) $(C02_FIGURES) $(C03_FIGURES) $(C04_FIGURES) $(C06_FIGURES) $(C09_FIGURES) $(C10_FIGURES) $(C11_FIGURES) $(C13_FIGURES) $(C14_FIGURES) $(CTS1_FIGURES) $(CTS2_FIGURES)
 
 $(C01_FIGURES): scripts/make_figures_c01.py Course01/img/image2d_medical.jpg
 	python3 scripts/make_figures_c01.py Course01/img
@@ -165,6 +185,11 @@ $(C11_FIGURES): scripts/make_figures_c11.py
 $(C13_FIGURES): scripts/make_figures_c13.py
 	python3 scripts/make_figures_c13.py Course13/img
 
+$(C14_SLIDE_FIGURES): scripts/make_figures_c14.py
+	python3 scripts/make_figures_c14.py Course14/img
+$(C14_PRACTICE_FIGURES): scripts/make_figures_c14_practice.py scripts/make_figures_c14.py
+	python3 scripts/make_figures_c14_practice.py Course14/img
+
 $(CTS1_FIGURES): scripts/make_figures_cTS1.py scripts/cts_common.py
 	python3 scripts/make_figures_cTS1.py CourseTS/img
 
@@ -179,6 +204,18 @@ Course06/slides.pptx: $(C06_FIGURES)
 Course10/slides.pptx: $(C10_FIGURES)
 Course11/slides.pptx: $(C11_FIGURES)
 Course13/slides.pptx: $(C13_FIGURES)
+Course14/slides.pptx: $(C14_SLIDE_FIGURES)
+
+# the student handout is the solutions without the <!-- answer --> blocks
+Course14/comfyui_practice.md: Course14/comfyui_practice-solutions.md
+	sed '/<!-- answer -->/,/<!-- \/answer -->/d' $< | cat -s > $@
+
+C14_PDF_FLAGS := --pdf-engine=xelatex --resource-path=Course14 -V geometry:margin=2cm \
+                 -V mainfont="DejaVu Sans" -V fontsize=10pt -V colorlinks=true
+Course14/comfyui_practice.pdf: Course14/comfyui_practice.md $(C14_FIGURES)
+	pandoc $< -o $@ $(C14_PDF_FLAGS)
+Course14/comfyui_practice-solutions.pdf: Course14/comfyui_practice-solutions.md $(C14_FIGURES)
+	pandoc $< -o $@ $(C14_PDF_FLAGS)
 CourseTS/slides1.pptx: $(CTS1_FIGURES)
 CourseTS/slides2.pptx: $(CTS2_FIGURES)
 
@@ -190,4 +227,4 @@ clean-slides:
 	rm -f $(SLIDE_TARGETS)
 
 clean-figures:
-	rm -f $(C01_FIGURES) $(C02_FIGURES) $(C03_FIGURES) $(C04_FIGURES) $(C06_FIGURES) $(C09_FIGURES) $(C10_FIGURES) $(C11_FIGURES) $(C13_FIGURES) $(CTS1_FIGURES) $(CTS2_FIGURES)
+	rm -f $(C01_FIGURES) $(C02_FIGURES) $(C03_FIGURES) $(C04_FIGURES) $(C06_FIGURES) $(C09_FIGURES) $(C10_FIGURES) $(C11_FIGURES) $(C13_FIGURES) $(C14_FIGURES) $(CTS1_FIGURES) $(CTS2_FIGURES)
