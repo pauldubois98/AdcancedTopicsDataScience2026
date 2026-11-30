@@ -118,7 +118,7 @@ def blank(ax):
 
 
 def strip(images, titles, out, name, suptitle=None, sub=None, figsize=None, fs=12,
-          title_color=INK):
+          title_color=INK, pad=True):
     """A row of images with a caption above each."""
     n = len(images)
     fig, axes = plt.subplots(1, n, figsize=figsize or (2.3 * n, 3.0))
@@ -134,7 +134,7 @@ def strip(images, titles, out, name, suptitle=None, sub=None, figsize=None, fs=1
     if suptitle:
         fig.suptitle(suptitle, fontsize=14, y=1.0)
     fig.tight_layout()
-    save(fig, out, name)
+    save(fig, out, name, pad=pad)
 
 
 # =====================================================================================
@@ -810,11 +810,29 @@ KS_IN = [("model", "MODEL"), ("positive", "CONDITIONING"), ("negative", "CONDITI
 
 def _shape_nodes(ax, x, top, src: N, src_out: str):
     sh = N(ax, x, top, "Tensor Shape", ins=[("source", "*")], outs=[("shape", "STRING")],
-           w=3.2, highlight=True)
-    pt = N(ax, x + 3.8, top, "Preview as Text", ins=[("source", "*")], w=3.2,
-           highlight=True)
-    link(ax, src, src_out, sh, "source"); link(ax, sh, "shape", pt, "source")
-    return sh, pt
+           widgets=["(shape shown after Run)"], w=3.9, highlight=True)
+    link(ax, src, src_out, sh, "source")
+    return sh
+
+
+def fig_wf_shapes(out: Path) -> None:
+    fig, ax = canvas(12.8, 9.4)
+    ax.set_ylim(-0.3, 9.4)
+    ck = N(ax, 0, 9.0, "Load Checkpoint", outs=[("MODEL", "MODEL"), ("CLIP", "CLIP"),
+                                                ("VAE", "VAE")], widgets=["dreamshaper8"])
+    lat = N(ax, 0, 5.6, "Empty Latent Image", outs=[("LATENT", "LATENT")],
+            widgets=["width 512", "height 512", "batch_size 1"])
+    dec = N(ax, 4.6, 9.0, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
+            outs=[("IMAGE", "IMAGE")], w=3.0)
+    pv = N(ax, 8.4, 7.3, "Preview Image", ins=[("images", "IMAGE")], w=3.0)
+    li = N(ax, 0, 2.6, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
+           widgets=["your photo"])
+    link(ax, lat, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
+    link(ax, dec, "IMAGE", pv, "images")
+    for (src, o), top in (((dec, "IMAGE"), 9.0), ((lat, "LATENT"), 5.5),
+                          ((li, "IMAGE"), 3.4), ((li, "MASK"), 1.5)):
+        _shape_nodes(ax, 8.4, top, src, o)
+    save(fig, out, "wf_shapes", pad=False)
 
 
 def fig_wf_txt2img(out: Path) -> None:
@@ -832,11 +850,6 @@ def fig_wf_txt2img(out: Path) -> None:
     link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", sv, "images")
-    _shape_nodes(ax, 8.8, 2.6, lat, "LATENT")
-    note(ax, 12.9, 6.6, "double-click on the canvas to search a node;\ndrag from an output "
-         "dot to an input dot\nof the same colour to link them", color=GREY)
-    note(ax, 8.8, 0.9, "question 2: plug Tensor Shape into the latent, then into an IMAGE",
-         color=GREY)
     save(fig, out, "wf_txt2img", pad=False)
 
 
@@ -912,9 +925,6 @@ def fig_wf_vae(out: Path) -> None:
     link(ax, enc, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", bl, "image1"); link(ax, li, "IMAGE", bl, "image2")
     link(ax, bl, "IMAGE", p1, "images"); link(ax, dec, "IMAGE", p2, "images")
-    _shape_nodes(ax, 8.8, 2.5, enc, "LATENT")
-    note(ax, 4.0, 1.6, "no KSampler: no diffusion at all,\njust image → latent → image",
-         color=GREY)
     save(fig, out, "wf_vae", pad=False)
 
 
@@ -923,19 +933,19 @@ def fig_wf_regions(out: Path) -> None:
     ck = N(ax, 0, 9.8, "Load Checkpoint", outs=[("MODEL", "MODEL"), ("CLIP", "CLIP"),
                                                 ("VAE", "VAE")], widgets=["dreamshaper8"])
     a = N(ax, 4.3, 12.2, "CLIP Text Encode", ins=[("clip", "CLIP")],
-          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(left) a snowy forest…"])
+          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(left) a whole brown horse…"])
     b = N(ax, 4.3, 10.0, "CLIP Text Encode", ins=[("clip", "CLIP")],
-          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(right) a sunny beach…"])
+          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(right) a tall waterfall…"])
     neg = N(ax, 4.3, 7.8, "CLIP Text Encode", ins=[("clip", "CLIP")],
-            outs=[("CONDITIONING", "CONDITIONING")], widgets=["(negative) blurry, low…"])
+            outs=[("CONDITIONING", "CONDITIONING")], widgets=["(negative) …, cropped, cut off"])
     s0 = N(ax, 0, 5.4, "SolidMask", outs=[("MASK", "MASK")],
-           widgets=["value 0.0", "512 × 512"], w=3.0)
+           widgets=["value 0.0", "768 × 512"], w=3.0)
     s1 = N(ax, 0, 3.0, "SolidMask", outs=[("MASK", "MASK")],
-           widgets=["value 1.0", "256 × 512"], w=3.0)
+           widgets=["value 1.0", "384 × 512"], w=3.0)
     mc = N(ax, 4.3, 5.4, "MaskComposite", ins=[("destination", "MASK"), ("source", "MASK")],
            outs=[("MASK", "MASK")], widgets=["x 0, y 0", "operation add"], highlight=True)
     inv = N(ax, 4.3, 2.8, "MaskComposite", ins=[("destination", "MASK"), ("source", "MASK")],
-            outs=[("MASK", "MASK")], widgets=["x 256, y 0", "operation add"], highlight=True)
+            outs=[("MASK", "MASK")], widgets=["x 384, y 0", "operation add"], highlight=True)
     sa = N(ax, 8.7, 12.2, "Conditioning (Set Mask)",
            ins=[("conditioning", "CONDITIONING"), ("mask", "MASK")],
            outs=[("CONDITIONING", "CONDITIONING")],
@@ -948,7 +958,7 @@ def fig_wf_regions(out: Path) -> None:
            ins=[("conditioning_1", "CONDITIONING"), ("conditioning_2", "CONDITIONING")],
            outs=[("CONDITIONING", "CONDITIONING")], w=3.9, highlight=True)
     lat = N(ax, 13.2, 6.8, "Empty Latent Image", outs=[("LATENT", "LATENT")],
-            widgets=["512 × 512"])
+            widgets=["768 × 512"])
     ks = N(ax, 17.6, 12.2, "KSampler", ins=KS_IN, outs=[("LATENT", "LATENT")],
            widgets=["seed 1", "steps 20, cfg 7"])
     dec = N(ax, 21.4, 12.2, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
@@ -966,11 +976,72 @@ def fig_wf_regions(out: Path) -> None:
     link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", pv, "images")
-    note(ax, 13.2, 3.6, "MaskComposite pastes the white 256 × 512 mask on the\nblack "
-         "512 × 512 one: at x = 0 the left half, at x = 256\nthe right half. "
+    note(ax, 13.2, 3.6, "MaskComposite pastes the white 384 × 512 mask on the\nblack "
+         "768 × 512 one: at x = 0 the left half, at x = 384\nthe right half. "
          "Each prompt only acts where its mask is 1.",
          color=GREY)
     save(fig, out, "wf_regions", pad=False)
+
+
+def fig_wf_regions_area(out: Path) -> None:
+    fig, ax = canvas(24.0, 10.6)
+    ax.set_ylim(3.2, 10.6)
+    ck = N(ax, 0, 8.6, "Load Checkpoint", outs=[("MODEL", "MODEL"), ("CLIP", "CLIP"),
+                                               ("VAE", "VAE")], widgets=["dreamshaper8"])
+    a = N(ax, 4.3, 10.2, "CLIP Text Encode", ins=[("clip", "CLIP")],
+          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(left) a whole brown horse…"])
+    b = N(ax, 4.3, 8.0, "CLIP Text Encode", ins=[("clip", "CLIP")],
+          outs=[("CONDITIONING", "CONDITIONING")], widgets=["(right) a tall waterfall…"])
+    neg = N(ax, 4.3, 5.8, "CLIP Text Encode", ins=[("clip", "CLIP")],
+            outs=[("CONDITIONING", "CONDITIONING")], widgets=["(negative) …, cropped, cut off"])
+    sa = N(ax, 8.7, 10.2, "Conditioning (Set Area)", ins=[("conditioning", "CONDITIONING")],
+           outs=[("CONDITIONING", "CONDITIONING")],
+           widgets=["width 384, height 512", "x 0, y 0", "strength 1.0"], w=3.9,
+           highlight=True)
+    sb = N(ax, 8.7, 7.4, "Conditioning (Set Area)", ins=[("conditioning", "CONDITIONING")],
+           outs=[("CONDITIONING", "CONDITIONING")],
+           widgets=["width 384, height 512", "x 384, y 0", "strength 1.0"], w=3.9,
+           highlight=True)
+    c1 = N(ax, 13.1, 10.2, "Conditioning (Combine)",
+           ins=[("conditioning_1", "CONDITIONING"), ("conditioning_2", "CONDITIONING")],
+           outs=[("CONDITIONING", "CONDITIONING")], w=3.9)
+    lat = N(ax, 13.1, 6.2, "Empty Latent Image", outs=[("LATENT", "LATENT")],
+            widgets=["768 × 512"])
+    ks = N(ax, 17.6, 10.2, "KSampler", ins=KS_IN, outs=[("LATENT", "LATENT")],
+           widgets=["seed 1", "steps 20, cfg 7"])
+    dec = N(ax, 21.0, 10.2, "VAE Decode", ins=[("samples", "LATENT"), ("vae", "VAE")],
+            outs=[("IMAGE", "IMAGE")], w=2.9)
+    for n in (a, b, neg):
+        link(ax, ck, "CLIP", n, "clip")
+    link(ax, a, "CONDITIONING", sa, "conditioning"); link(ax, b, "CONDITIONING", sb, "conditioning")
+    link(ax, sa, "CONDITIONING", c1, "conditioning_1")
+    link(ax, sb, "CONDITIONING", c1, "conditioning_2")
+    link(ax, ck, "MODEL", ks, "model"); link(ax, c1, "CONDITIONING", ks, "positive")
+    link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
+    link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
+    note(ax, 17.6, 7.0, "Set Area: the prompt acts only in a\nrectangle (left half: x 0;\n"
+         "right half: x 384). No mask needed.", color=GREY)
+    save(fig, out, "wf_regions_area", pad=False)
+
+
+def fig_wf_scene(out: Path) -> None:
+    fig, ax = canvas(17.4, 4.6)
+    rg = N(ax, 0, 4.2, "Conditioning (Combine)",
+           ins=[("conditioning_1", "CONDITIONING"), ("conditioning_2", "CONDITIONING")],
+           outs=[("CONDITIONING", "CONDITIONING")], widgets=["(the two halves, A or B)"], w=3.9)
+    sc = N(ax, 0, 1.9, "CLIP Text Encode", ins=[("clip", "CLIP")],
+           outs=[("CONDITIONING", "CONDITIONING")], widgets=["(whole image) a green meadow…"],
+           w=3.9, highlight=True)
+    c2 = N(ax, 5.4, 3.6, "Conditioning (Combine)",
+           ins=[("conditioning_1", "CONDITIONING"), ("conditioning_2", "CONDITIONING")],
+           outs=[("CONDITIONING", "CONDITIONING")], w=3.9, highlight=True)
+    ks = N(ax, 10.8, 4.2, "KSampler", ins=KS_IN, outs=[("LATENT", "LATENT")],
+           widgets=["seed 1", "steps 20, cfg 7"])
+    link(ax, rg, "CONDITIONING", c2, "conditioning_1")
+    link(ax, sc, "CONDITIONING", c2, "conditioning_2")
+    link(ax, c2, "CONDITIONING", ks, "positive")
+    note(ax, 14.9, 4.0, "no mask, no area:\nthis prompt acts on\nthe whole image", color=GREY)
+    save(fig, out, "wf_scene", pad=False)
 
 
 def fig_wf_img2img(out: Path) -> None:
@@ -991,8 +1062,6 @@ def fig_wf_img2img(out: Path) -> None:
     link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, enc, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", sv, "images")
-    note(ax, 12.9, 6.6, "the Empty Latent Image is replaced\nby your encoded image; "
-         "denoise < 1\nkeeps part of it", color=GREY)
     save(fig, out, "wf_img2img", pad=False)
 
 
@@ -1072,21 +1141,25 @@ def fig_wf_inpaint(out: Path) -> None:
     link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, enc, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", sv, "images")
-    note(ax, 12.9, 6.6, "variant: dreamshaper8 + VAE Encode\n+ Set Latent Noise Mask, "
-         "and try\ndenoise 0.6 and 1.0", color=GREY)
     save(fig, out, "wf_inpaint", pad=False)
 
 
-def fig_wf_controlnet(out: Path) -> None:
+def fig_wf_controlnet(out: Path, pose: bool = False) -> None:
     fig, ax = canvas(24, 10.0)
     ck, pos, neg = _base_nodes(ax, pos_text="a superhero in a red and blue…")
     li = N(ax, 0, 3.4, "Load Image", outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
            widgets=["your photo (a pose)"], highlight=True)
-    cy = N(ax, 4.3, 3.6, "Canny", ins=[("image", "IMAGE")], outs=[("IMAGE", "IMAGE")],
-           widgets=["low_threshold 0.2", "high_threshold 0.5"])
+    if pose:
+        cy = N(ax, 4.3, 3.6, "OpenPose Pose", ins=[("image", "IMAGE")],
+               outs=[("IMAGE", "IMAGE")], widgets=["detect body, hand, face", "resolution 512"],
+               highlight=True)
+    else:
+        cy = N(ax, 4.3, 3.6, "Canny", ins=[("image", "IMAGE")], outs=[("IMAGE", "IMAGE")],
+               widgets=["low_threshold 0.2", "high_threshold 0.5"])
     ax.set_ylim(-0.6, 10.0)
     cl = N(ax, 4.3, 0.95 + 0.0, "Load ControlNet Model", outs=[("CONTROL_NET", "CONTROL_NET")],
-           widgets=["control_v11p_sd15_canny_fp16"], w=3.8)
+           widgets=["control_v11p_sd15_" + ("openpose" if pose else "canny") + "_fp16"],
+           w=4.2, highlight=pose)
     ap = N(ax, 8.9, 9.6, "Apply ControlNet",
            ins=[("positive", "CONDITIONING"), ("negative", "CONDITIONING"),
                 ("control_net", "CONTROL_NET"), ("image", "IMAGE")],
@@ -1108,7 +1181,11 @@ def fig_wf_controlnet(out: Path) -> None:
     link(ax, ap, "negative", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", sv, "images")
-    save(fig, out, "wf_controlnet", pad=False)
+    save(fig, out, "wf_openpose" if pose else "wf_controlnet", pad=False)
+
+
+def fig_wf_openpose(out: Path) -> None:
+    fig_wf_controlnet(out, pose=True)
 
 
 def fig_wf_ipadapter(out: Path) -> None:
@@ -1137,8 +1214,6 @@ def fig_wf_ipadapter(out: Path) -> None:
     link(ax, neg, "CONDITIONING", ks, "negative"); link(ax, lat, "LATENT", ks, "latent_image")
     link(ax, ks, "LATENT", dec, "samples"); link(ax, ck, "VAE", dec, "vae")
     link(ax, dec, "IMAGE", sv, "images")
-    note(ax, 17.5, 6.4, "the IPAdapter node patches the MODEL:\nthe KSampler takes its "
-         "output,\nnot the one of Load Checkpoint", color=GREY)
     save(fig, out, "wf_ipadapter", pad=False)
 
 
@@ -1188,57 +1263,90 @@ def fig_sol_mix(out: Path) -> None:
 
 
 def fig_sol_shapes(out: Path) -> None:
-    ds = ["0.5", "0.65", "0.8", "0.9"]
-    inp = np.asarray(Image.open(RAW.parent.parent / "inputs" / "shapes.png").convert("RGB"))
-    strip([inp] + [raw(f"castle_{d}") for d in ds] + [raw("castle_empty")],
-          ["example drawing"] + [f"denoise = {d}" for d in ds] + ["empty latent"], out,
-          "sol_shapes", figsize=(12.6, 2.9), suptitle='Prompt: just "a castle"')
+    inp = RAW.parent.parent / "inputs"
+    fig, axes = plt.subplots(2, 6, figsize=(12.6, 4.8))
+    rows = [(np.asarray(Image.open(inp / "shapes.png").convert("RGB")), "flat drawing",
+             [(f"pcastle_{d}", f"denoise = {d}") for d in ("0.6", "0.7", "0.8", "0.9")]
+             + [("pcastle_empty", "empty latent")]),
+            (raw("shapes_grain20"), "drawing + grain",
+             [(f"castle6_grain20_{d}", f"denoise = {d}")
+              for d in ("0.55", "0.6", "0.65", "0.7", "0.75")])]
+    for r, (dr, dt, items) in enumerate(rows):
+        ims = [dr] + [raw(n) for n, _ in items]
+        tt = [dt] + [t for _, t in items]
+        for j, (im, t) in enumerate(zip(ims, tt)):
+            ax = axes[r, j]
+            ax.imshow(im); ax.set_xticks([]); ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_visible(False)
+            ax.set_title(t, fontsize=10)
+    fig.suptitle('Prompt: "a photograph of a castle"', fontsize=13, y=1.0)
+    fig.tight_layout(h_pad=1.2)
+    save(fig, out, "sol_shapes", pad=False)
 
 
 def fig_sol_cfg(out: Path) -> None:
     ks = [1, 2, 4, 7, 12, 20]
     strip([raw(f"teddy_cfg_{k}") for k in ks], [f"cfg = {k}" for k in ks], out, "sol_cfg",
-          figsize=(12.6, 2.6))
+          figsize=(12.6, 2.4), pad=False)
 
 
 def fig_sol_steps(out: Path) -> None:
     ks = [1, 2, 4, 8, 16, 32]
     strip([raw(f"teddy_steps_{k}") for k in ks], [f"{k} step" + ("s" if k > 1 else "")
                                                   for k in ks], out, "sol_steps",
-          figsize=(12.6, 2.6))
+          figsize=(12.6, 2.4), pad=False)
+
+
+def _grid(rows, out, name, suptitle, figsize):
+    nc = max(len(r[1]) for r in rows)
+    fig, axes = plt.subplots(len(rows), nc, figsize=figsize, squeeze=False)
+    for r, (lab, names, titles) in enumerate(rows):
+        for j in range(nc):
+            ax = axes[r, j]
+            ax.set_xticks([]); ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_visible(False)
+            if j < len(names):
+                ax.imshow(raw(names[j])); ax.set_title(titles[j], fontsize=10)
+        axes[r, 0].set_ylabel(lab, fontsize=11)
+    fig.suptitle(suptitle, fontsize=12, y=1.0)
+    fig.tight_layout(h_pad=1.2)
+    save(fig, out, name, pad=False)
 
 
 def fig_sol_regions(out: Path) -> None:
-    m = raw("regions_mask_left").copy()
-    m[:4], m[-4:], m[:, :4], m[:, -4:] = 150, 150, 150, 150
-    strip([m, raw("regions_seed1"), raw("regions_seed2"),
-           raw("regions_seed3"), raw("regions_oneprompt")],
-          ["left mask", "seed 1", "seed 2", "seed 3", "one prompt, no masks"], out,
-          "sol_regions", figsize=(12.6, 2.9), fs=11,
-          suptitle='left: "a snowy forest in winter"   right: "a sunny beach with palm trees"')
+    sd = ["1", "3", "4"]
+    t = [f"seed {x}" for x in sd]
+    _grid([("A: masks", [f"wide_mask_p2_s{x}" for x in sd], t),
+           ("A + scene", [f"wide_mask_p3_s{x}" for x in sd], t),
+           ("B: areas", [f"wide_area_p2_s{x}" for x in sd], t),
+           ("B + scene", [f"wide_area_p3_s{x}" for x in sd], t)],
+          out, "sol_regions", 'left: "a whole brown horse seen from the side…"   right: '
+          '"a tall waterfall…"   (768 × 512)', (9.6, 7.4))
+
+
+def fig_sol_regions_more(out: Path) -> None:
+    _grid([("", ["wide_mask_swap_s2", "wide_area_swap_s2", "wide_oneprompt_s1"],
+            ["A, halves swapped", "B + scene, halves swapped", "one prompt, no regions"])],
+          out, "sol_regions_more", "", (9.6, 2.4))
 
 
 def fig_sol_midway(out: Path) -> None:
-    ks = [2, 5, 8, 12]
-    fig, axes = plt.subplots(2, len(ks), figsize=(9.2, 4.9))
-    for j, k in enumerate(ks):
-        for i, pre in enumerate(("sunset_draft_170", "sunset_final_170")):
-            ax = axes[i, j]
-            ax.imshow(raw(f"{pre}_{k}")); ax.set_xticks([]); ax.set_yticks([])
-            for sp in ax.spines.values():
-                sp.set_visible(False)
-        axes[0, j].set_title(f"painted at step {k}/25", fontsize=12)
-    axes[0, 0].set_ylabel("painted draft", fontsize=12)
-    axes[1, 0].set_ylabel("final image", fontsize=12)
-    fig.tight_layout()
-    save(fig, out, "sol_midway", pad=False)
+    strip([raw("sunset_before_8"), raw("sunset_draft_170_8"), raw("sunset_final_170_8")],
+          ["draft at step 8 (before)", "painted draft (after edit)", "final image"], out,
+          "sol_midway", figsize=(9.0, 3.4), fs=12, pad=False)
 
 
 def fig_sol_inpaint(out: Path) -> None:
-    strip([raw("lighthouse"), raw("inpaint_model"), raw("inpaint_noisemask_1"),
+    lh = raw("lighthouse").copy()
+    m = lh.copy()
+    m[80:220, 320:460] = (m[80:220, 320:460] * 0.3 + np.array([255, 255, 255]) * 0.7)
+    strip([lh, m, raw("inpaint_model"), raw("inpaint_noisemask_1"),
            raw("inpaint_noisemask_0.6")],
-          ["input", "inpainting model", "normal model, denoise 1", "normal model, denoise 0.6"],
-          out, "sol_inpaint", figsize=(11, 3.2), fs=11)
+          ["input", "mask (white)", "inpainting model", "normal model, denoise 1",
+           "normal model, denoise 0.6"],
+          out, "sol_inpaint", figsize=(12.6, 3.0), fs=11, pad=False)
 
 
 def fig_sol_controlnet(out: Path) -> None:
@@ -1248,6 +1356,15 @@ def fig_sol_controlnet(out: Path) -> None:
           ["photo (the pose)", "Canny edges"] + [t for _, t in ks], out, "sol_controlnet",
           figsize=(12.6, 2.9), fs=11,
           suptitle='"a superhero in a red and blue suit with a cape, on a city rooftop at night"')
+
+
+def fig_sol_openpose(out: Path) -> None:
+    ks = [("s1_e1", "strength 1"), ("s0.7_e1", "strength 0.7"), ("s1_e0.5", "end_percent 0.5")]
+    strip([raw("pose_photo"), raw("openpose_skeleton")] + [raw(f"openpose_{k}") for k, _ in ks]
+          + [raw("hero_s1_e1")],
+          ["photo (the pose)", "OpenPose skeleton"] + [t for _, t in ks] + ["Canny, strength 1"],
+          out, "sol_openpose", figsize=(12.6, 2.9), fs=11,
+          suptitle="Same prompt, OpenPose ControlNet: only the pose is kept")
 
 
 def fig_sol_pulid(out: Path) -> None:
@@ -1294,11 +1411,11 @@ FIGURES = (
     fig_trajectory, fig_steps, fig_clip_train, fig_clip_sd, fig_unet, fig_cfg_formula, fig_cfg, fig_latent,
     fig_vae_loss, fig_vae_loss2, fig_pipeline, fig_img2img, fig_inpaint, fig_controlnet, fig_ipadapter,
     fig_pulid,
-    fig_wf_txt2img, fig_wf_trajectory, fig_wf_mix, fig_wf_regions, fig_wf_vae, fig_wf_img2img,
-    fig_wf_midway, fig_wf_inpaint, fig_wf_controlnet, fig_wf_ipadapter, fig_wf_pulid,
+    fig_wf_shapes, fig_wf_txt2img, fig_wf_trajectory, fig_wf_mix, fig_wf_regions, fig_wf_regions_area, fig_wf_scene, fig_wf_vae, fig_wf_img2img,
+    fig_wf_midway, fig_wf_inpaint, fig_wf_controlnet, fig_wf_openpose, fig_wf_ipadapter, fig_wf_pulid,
     fig_sol_mix, fig_sol_shapes, fig_sol_midway, fig_sol_controlnet, fig_sol_pulid,
     fig_sol_vae, fig_sol_ipadapter, fig_sol_inpaint, fig_sol_cfg, fig_sol_steps,
-    fig_sol_regions, fig_sol_ipadapter_style,
+    fig_sol_regions, fig_sol_regions_more, fig_sol_ipadapter_style, fig_sol_openpose,
 )
 
 
