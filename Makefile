@@ -211,11 +211,13 @@ Course14/comfyui_practice.md: Course14/comfyui_practice-solutions.md
 	sed '/<!-- answer -->/,/<!-- \/answer -->/d' $< | cat -s > $@
 
 C14_PDF_FLAGS := --pdf-engine=xelatex --resource-path=Course14 -V geometry:margin=2cm \
-                 -V mainfont="DejaVu Sans" -V fontsize=10pt -V colorlinks=true
+                 -V mainfont="DejaVu Sans" -V fontsize=10pt -V colorlinks=true \
+                 --shift-heading-level-by=-1
 Course14/comfyui_practice.pdf: Course14/comfyui_practice.md $(C14_FIGURES)
 	pandoc $< -o $@ $(C14_PDF_FLAGS)
-Course14/comfyui_practice-solutions.pdf: Course14/comfyui_practice-solutions.md $(C14_FIGURES)
-	pandoc $< -o $@ $(C14_PDF_FLAGS)
+Course14/comfyui_practice-solutions.pdf: Course14/comfyui_practice-solutions.md $(C14_FIGURES) \
+                                         scripts/answers_color.lua
+	pandoc $< -o $@ $(C14_PDF_FLAGS) --lua-filter=scripts/answers_color.lua
 CourseTS/slides1.pptx: $(CTS1_FIGURES)
 CourseTS/slides2.pptx: $(CTS2_FIGURES)
 
