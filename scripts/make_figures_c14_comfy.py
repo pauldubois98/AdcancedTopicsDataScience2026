@@ -158,10 +158,12 @@ def exp_vae():
         res[name] = preview(g, v, lat)
         if name == "lighthouse":
             g.add("SaveLatent", samples=lat, filename_prefix="course14_prep/lighthouse")
-        x = img
-        for _ in range(10):
-            x = g.add("VAEDecode", samples=g.add("VAEEncode", pixels=x, vae=v)[0], vae=v)[0]
-        res[name + "_x10"] = g.add("PreviewImage", images=x)
+        if name == "testcard":
+            x = img
+            for _ in range(10):
+                x = g.add("VAEDecode", samples=g.add("VAEEncode", pixels=x, vae=v)[0],
+                          vae=v)[0]
+            res[name + "_x10"] = g.add("PreviewImage", images=x)
     out = run(g)
     for k, n in res.items():
         save(out, n, f"vae_{k}")
@@ -182,10 +184,6 @@ def exp_vae2():
         upload(Image.open(RAW / f"{name}.png"), f"c14_{name}.png")
         img, _ = load(g, f"c14_{name}.png")
         res[name] = preview(g, v, g.add("VAEEncode", pixels=img, vae=v)[0])
-        x = img
-        for _ in range(10):
-            x = g.add("VAEDecode", samples=g.add("VAEEncode", pixels=x, vae=v)[0], vae=v)[0]
-        res[name + "_x10"] = g.add("PreviewImage", images=x)
     out = run(g)
     for k, n in res.items():
         save(out, n, f"vae_{k}")
@@ -250,23 +248,14 @@ def exp_controlnet():
 
 def exp_ipadapter():
     upload(Image.open(RAW / "fox.png"), "c14_fox.png")
-    upload(Image.open(RAW / "img2img_0.6.png"), "c14_painting.png")
     g = Graph(); m, c, v = base(g)
     fox, _ = load(g, "c14_fox.png")
-    paint, _ = load(g, "c14_painting.png")
     res = {}
     ld = g.add("IPAdapterUnifiedLoader", model=m, preset="PLUS (high strength)")
     for w in (0.0, 0.4, 0.7, 1.0):
         mm = g.add("IPAdapter", model=ld[0], ipadapter=ld[1], image=fox, weight=w,
                    start_at=0.0, end_at=1.0, weight_type="standard")[0]
         res[f"dog_{w:g}"] = text2img_m(g, mm, c, v, "a dog sitting on a sofa in a living room, photograph")
-    mm = g.add("IPAdapter", model=ld[0], ipadapter=ld[1], image=fox, weight=1.0,
-               start_at=0.0, end_at=1.0, weight_type="standard")[0]
-    res["noprompt"] = text2img_m(g, mm, c, v, "", seed=5)
-    mm = g.add("IPAdapter", model=ld[0], ipadapter=ld[1], image=paint, weight=1.0,
-               start_at=0.0, end_at=1.0, weight_type="style transfer")[0]
-    res["style_city"] = text2img_m(g, mm, c, v, "a city street with cars and people")
-    res["nostyle_city"] = text2img_m(g, m, c, v, "a city street with cars and people")
     out = run(g)
     for k, n in res.items():
         save(out, n, f"ipadapter_{k}")

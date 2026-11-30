@@ -2,9 +2,7 @@
 """Generate the raw images of the Course14 practice on the class ComfyUI server.
 
 Each exercise of comfyui_practice-solutions.md is run here once, with fixed seeds, so
-that its answers show real outputs of the model the students use. Some experiments
-are explorations kept for the record (e.g. castle2/3/5: drawings on white and black
-backgrounds, wide: two ways to give each half of the image its own prompt).
+that its answers show real outputs of the model the students use.
 
 It also writes the example drawing handed to the students (Course14/inputs/shapes.png).
 The helpers and the server settings are imported from make_figures_c14_comfy.py; the
@@ -27,12 +25,9 @@ from make_figures_c14_comfy import (  # noqa: E402
     ksampler, load, preview, run, save, text2img, text2img_m, upload,
 )
 
-P_SHAPES = "a medieval castle with a red roof on a green hill, sunny sky, photograph"
-
 
 def make_practice_inputs() -> None:
-    """The example drawing handed to the students (inputs/shapes.png), and the images
-    standing for what they paint by hand (raw/)."""
+    """The example drawing handed to the students (inputs/shapes.png)."""
     INPUTS.mkdir(parents=True, exist_ok=True)
     RAW.mkdir(parents=True, exist_ok=True)
 
@@ -49,86 +44,10 @@ def make_practice_inputs() -> None:
     d.rectangle((240, 270, 280, 340), fill="#4a3020")
     im.save(INPUTS / "shapes.png")
 
-    # the same castle alone, on a white background (no sky, sun or grass)
-    im = Image.new("RGB", (512, 512), "white")
-    d = ImageDraw.Draw(im)
-    d.rectangle((190, 190, 330, 340), fill="#8a8a8a")
-    d.rectangle((160, 150, 210, 340), fill="#7a7a7a")
-    d.rectangle((310, 150, 360, 340), fill="#7a7a7a")
-    d.polygon([(150, 150), (185, 90), (220, 150)], fill="#c53030")
-    d.polygon([(300, 150), (335, 90), (370, 150)], fill="#c53030")
-    d.rectangle((240, 270, 280, 340), fill="#4a3020")
-    im.save(RAW / "castle_white_drawing.png")
-    bg = Image.new("RGB", (512, 512), "black")
-    bg.paste(im, mask=Image.eval(im.convert("L"), lambda x: 255 if x < 250 else 0))
-    bg.save(RAW / "castle_black_drawing.png")
-
-    # red stripes for the sky, transparent elsewhere
-    im = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    for y in range(20, 180, 40):
-        d.rectangle((0, y, 511, y + 14), fill=(220, 20, 20, 255))
-    im.save(RAW / "stripes.png")   # stands for the stripes the students paint by hand
-
-
-def exp_shapes():
-    upload(Image.open(INPUTS / "shapes.png"), "c14_shapes.png")
-    g = Graph(); m, c, v = base(g)
-    img, _ = load(g, "c14_shapes.png")
-    lat = g.add("VAEEncode", pixels=img, vae=v)[0]
-    pos, neg = encode_text(g, c, P_SHAPES), encode_text(g, c, NEG)
-    res = {d: preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d))
-           for d in (0.5, 0.65, 0.8, 0.9)}
-    res[1.0] = preview(g, v, ksampler(g, m, pos, neg, empty(g)))
-    out = run(g)
-    for d, n in res.items():
-        save(out, n, f"shapes_{d:g}")
-
-
-def exp_midway():
-    """Draft until step k, paint red stripes on it, re-noise, finish the 25 steps."""
-    upload(Image.open(RAW / "stripes.png"), "c14_stripes.png")
-    g = Graph(); m, c, v = base(g)
-    pos, neg = encode_text(g, c, P_LIGHT), encode_text(g, c, NEG)
-    stripes, smask = load(g, "c14_stripes.png")
-    smask = g.add("InvertMask", mask=smask)[0]
-    res = {}
-    for k in (2, 5, 8, 12, 18):
-        draft = adv(g, m, pos, neg, empty(g), 0, k, leftover="disable")
-        dimg = g.add("VAEDecode", samples=draft, vae=v)[0]
-        edited = g.add("ImageCompositeMasked", destination=dimg, source=stripes, x=0, y=0,
-                       resize_source=False, mask=smask)[0]
-        res[f"draft_{k}"] = g.add("PreviewImage", images=edited)
-        lat = g.add("VAEEncode", pixels=edited, vae=v)[0]
-        res[f"final_{k}"] = preview(g, v, adv(g, m, pos, neg, lat, k, 25, seed=2,
-                                              leftover="disable"))
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"midway_{k}")
-
 
 def exp_extra():
-    """Checks for the answers of the handout: ControlNet strength / end, VAE difference,
-    PuLID weight against the prompt."""
-    g = Graph(); m, c, v = base(g)
-    img, _ = load(g, "c14_lighthouse.png")
-    edges = g.add("Canny", image=img, low_threshold=0.2, high_threshold=0.5)[0]
-    cn = g.add("ControlNetLoader", control_net_name="control_v11p_sd15_canny_fp16.safetensors")[0]
-    pos = encode_text(g, c, "a lighthouse on a cliff made of lego bricks, toy photograph")
-    neg = encode_text(g, c, NEG)
-    res = {}
-    for st, end in ((0.4, 1.0), (0.7, 1.0), (1.0, 0.3), (1.0, 0.6)):
-        cnd = g.add("ControlNetApplyAdvanced", positive=pos, negative=neg, control_net=cn,
-                    image=edges, strength=st, start_percent=0.0, end_percent=end)
-        res[f"cn_s{st:g}_e{end:g}"] = preview(g, v, ksampler(g, m, cnd[0], cnd[1], empty(g)))
-    tc, _ = load(g, "c14_testcard.png")
-    dec = g.add("VAEDecode", samples=g.add("VAEEncode", pixels=tc, vae=v)[0], vae=v)[0]
-    diff = g.add("ImageBlend", image1=dec, image2=tc, blend_factor=1.0, blend_mode="difference")[0]
-    res["vae_diff"] = g.add("PreviewImage", images=diff)
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"extra_{k}")
-
+    """Exercise 12: PuLID weight and method against the prompt "80 years old".
+    Uses the reference face uploaded by exp_pulid of make_figures_c14_comfy.py."""
     g = Graph(); m, c, v = base(g, CKPT_XL)
     neg = encode_text(g, c, NEG)
     img, _ = load(g, "c14_face.png")
@@ -149,8 +68,6 @@ def exp_extra():
 # ---- practice, second version (prompts and examples distinct from the lecture) -------
 
 P_TEDDY = "a teddy bear made of knitted wool sitting on a wooden table, detailed photograph"
-P_LEFT = "a snowy forest in winter, photograph"
-P_RIGHT = "a sunny beach with palm trees in summer, photograph"
 
 
 def exp_teddy():
@@ -164,58 +81,6 @@ def exp_teddy():
     out = run(g)
     for k, n in res.items():
         save(out, n, f"teddy_{k}")
-
-
-def _half_masks(g):
-    zero = g.add("SolidMask", value=0.0, width=512, height=512)[0]
-    one = g.add("SolidMask", value=1.0, width=256, height=512)[0]
-    left = g.add("MaskComposite", destination=zero, source=one, x=0, y=0, operation="add")[0]
-    right = g.add("InvertMask", mask=left)[0]
-    return left, right
-
-
-def exp_regions():
-    """Two prompts, one per half of the image, with Conditioning (Set Mask)."""
-    g = Graph(); m, c, v = base(g)
-    left, right = _half_masks(g)
-    a, b, neg = encode_text(g, c, P_LEFT), encode_text(g, c, P_RIGHT), encode_text(g, c, NEG)
-    res = {}
-    for strength in (1.0,):
-        ca = g.add("ConditioningSetMask", conditioning=a, mask=left, strength=strength,
-                   set_cond_area="default")[0]
-        cb = g.add("ConditioningSetMask", conditioning=b, mask=right, strength=strength,
-                   set_cond_area="default")[0]
-        pos = g.add("ConditioningCombine", conditioning_1=ca, conditioning_2=cb)[0]
-        for seed in (1, 2, 3):
-            res[f"seed{seed}"] = preview(g, v, ksampler(g, m, pos, neg, empty(g), seed=seed))
-        ca2 = g.add("ConditioningSetMask", conditioning=a, mask=left, strength=strength,
-                    set_cond_area="mask bounds")[0]
-        cb2 = g.add("ConditioningSetMask", conditioning=b, mask=right, strength=strength,
-                    set_cond_area="mask bounds")[0]
-        pos2 = g.add("ConditioningCombine", conditioning_1=ca2, conditioning_2=cb2)[0]
-        res["bounds"] = preview(g, v, ksampler(g, m, pos2, neg, empty(g)))
-    both = encode_text(g, c, "a snowy forest in winter on the left, a sunny beach with palm "
-                       "trees on the right, photograph")
-    res["oneprompt"] = preview(g, v, ksampler(g, m, both, neg, empty(g)))
-    res["mask_left"] = g.add("PreviewImage", images=g.add("MaskToImage", mask=left)[0])
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"regions_{k}")
-
-
-def exp_castle():
-    """Exercise 5b: a drawing and a short prompt."""
-    upload(Image.open(INPUTS / "shapes.png"), "c14_shapes.png")
-    g = Graph(); m, c, v = base(g)
-    img, _ = load(g, "c14_shapes.png")
-    lat = g.add("VAEEncode", pixels=img, vae=v)[0]
-    pos, neg = encode_text(g, c, "a castle"), encode_text(g, c, NEG)
-    res = {d: preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d))
-           for d in (0.5, 0.65, 0.8, 0.9)}
-    res["empty"] = preview(g, v, ksampler(g, m, pos, neg, empty(g)))
-    out = run(g)
-    for d, n in res.items():
-        save(out, n, f"castle_{d:g}" if d != "empty" else "castle_empty")
 
 
 def _soft_strokes(opacity=150) -> Image.Image:
@@ -269,11 +134,8 @@ def exp_pose():
     """Exercise 8: a photo of a pose (here generated, standing for the student's photo)
     turned into a superhero with the Canny ControlNet."""
     g = Graph(); m, c, v = base(g)
-    neg = encode_text(g, c, NEG)
-    res = {f"photo_{sd}": text2img(g, m, c, v, P_POSE, seed=sd) for sd in (1, 2, 3, 4)}
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"pose_{k}")
+    n = text2img(g, m, c, v, P_POSE, seed=4)
+    save(run(g), n, "pose_photo")
 
 
 def exp_hero():
@@ -319,26 +181,6 @@ def exp_ipteddy():
         save(out, n, f"ipteddy_{k}")
 
 
-def exp_shape():
-    """Check of the Tensor Shape node (custom node course14_nodes on the server)."""
-    import json
-    import time
-    import comfy_client as cc
-    g = Graph(); m, c, v = base(g)
-    lat = empty(g)
-    img = g.add("VAEDecode", samples=lat, vae=v)[0]
-    a = g.add("PreviewAny", source=g.add("TensorShape", source=lat)[0])
-    b = g.add("PreviewAny", source=g.add("TensorShape", source=img)[0])
-    pid = cc._post("/prompt", {"prompt": g.nodes, "client_id": "course14"})["prompt_id"]
-    for _ in range(120):
-        h = json.loads(cc._get(f"/history/{pid}"))
-        if pid in h:
-            break
-        time.sleep(0.5)
-    for n in (a, b):
-        print("  ", h[pid]["outputs"][n.id]["text"])
-
-
 def exp_openpose():
     """Exercise 9 with the OpenPose ControlNet: only the skeleton of the pose is kept."""
     upload(Image.open(RAW / "pose_photo.png"), "c14_pose.png")
@@ -356,32 +198,6 @@ def exp_openpose():
     out = run(g)
     for k, n in res.items():
         save(out, n, f"openpose_{k}")
-
-
-P_HORSE = "a brown horse standing on green grass, photograph"
-P_FALLS = "a tall waterfall falling from a rocky cliff, photograph"
-
-
-def exp_horse():
-    """Exercise 6b: an object per half of the image (and swapped), with masks."""
-    g = Graph(); m, c, v = base(g)
-    left, right = _half_masks(g)
-    h, w, neg = encode_text(g, c, P_HORSE), encode_text(g, c, P_FALLS), encode_text(g, c, NEG)
-    res = {}
-    for name, (a, b) in (("hl", (h, w)), ("wl", (w, h))):
-        ca = g.add("ConditioningSetMask", conditioning=a, mask=left, strength=1.0,
-                   set_cond_area="default")[0]
-        cb = g.add("ConditioningSetMask", conditioning=b, mask=right, strength=1.0,
-                   set_cond_area="default")[0]
-        pos = g.add("ConditioningCombine", conditioning_1=ca, conditioning_2=cb)[0]
-        for seed in (1, 2, 3):
-            res[f"{name}_seed{seed}"] = preview(g, v, ksampler(g, m, pos, neg, empty(g), seed=seed))
-    one = encode_text(g, c, "a brown horse on the left and a tall waterfall on the right, photograph")
-    for seed in (1, 2):
-        res[f"oneprompt_seed{seed}"] = preview(g, v, ksampler(g, m, one, neg, empty(g), seed=seed))
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"horse_{k}")
 
 
 P_HORSE2 = "a whole brown horse seen from the side, full body, standing on green grass, photograph"
@@ -415,12 +231,12 @@ def _regional(g, c, method, left_p, right_p, scene_p=None, w=768, h=512):
 
 
 def exp_wide():
-    """Exercise 6b, wide image: masks vs areas, prompt variants, 6 seeds each."""
+    """Exercise 6b, wide image: masks vs areas, without (p2) and with (p3) a prompt
+    for the whole scene, 6 seeds each."""
     g = Graph(); m, c, v = base(g)
     neg = encode_text(g, c, NEG + ", cropped, cut off")
     res = {}
-    variants = {"p1": (P_HORSE, P_FALLS, None), "p2": (P_HORSE2, P_FALLS2, None),
-                "p3": (P_HORSE2, P_FALLS2, P_SCENE)}
+    variants = {"p2": (P_HORSE2, P_FALLS2, None), "p3": (P_HORSE2, P_FALLS2, P_SCENE)}
     for method in ("mask", "area"):
         for vn, (lp, rp, sp) in variants.items():
             pos = _regional(g, c, method, lp, rp, sp)
@@ -452,24 +268,6 @@ def exp_wide2():
         save(out, n, f"wide_{k}")
 
 
-def exp_castle2():
-    """Exercise 7b: the castle alone on white, vs the full drawing, prompt "a castle"."""
-    make_practice_inputs()
-    upload(Image.open(RAW / "castle_white_drawing.png"), "c14_castle_only.png")
-    g = Graph(); m, c, v = base(g)
-    img, _ = load(g, "c14_castle_only.png")
-    lat = g.add("VAEEncode", pixels=img, vae=v)[0]
-    pos, neg = encode_text(g, c, "a castle"), encode_text(g, c, NEG)
-    res = {}
-    for d in (0.5, 0.65, 0.8, 0.9):
-        for seed in (1, 2):
-            res[f"{d:g}_s{seed}"] = preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d,
-                                                           seed=seed))
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"castleonly_{k}")
-
-
 def exp_sunset_draft():
     """Exercise 8: the draft at step 8 before painting (for the before / after / final)."""
     g = Graph(); m, c, v = base(g)
@@ -480,25 +278,6 @@ def exp_sunset_draft():
     save(out, n, "sunset_before_8")
 
 
-def exp_castle3():
-    """Exercise 7b: denoise 0.7-0.75, both drawings, two short prompts."""
-    upload(Image.open(INPUTS / "shapes.png"), "c14_shapes.png")
-    upload(Image.open(RAW / "castle_white_drawing.png"), "c14_castle_only.png")
-    g = Graph(); m, c, v = base(g)
-    neg = encode_text(g, c, NEG)
-    res = {}
-    for dn, fn in (("full", "c14_shapes.png"), ("only", "c14_castle_only.png")):
-        img, _ = load(g, fn)
-        lat = g.add("VAEEncode", pixels=img, vae=v)[0]
-        for pn, pt in (("c", "a castle"), ("pc", "a photograph of a castle")):
-            pos = encode_text(g, c, pt)
-            for d in (0.7, 0.75):
-                res[f"{dn}_{pn}_{d:g}"] = preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d))
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"castle3_{k}")
-
-
 def exp_castle4():
     """Exercise 7b: "a photograph of a castle" from the drawing, denoise sweep."""
     upload(Image.open(INPUTS / "shapes.png"), "c14_shapes.png")
@@ -507,61 +286,34 @@ def exp_castle4():
     lat = g.add("VAEEncode", pixels=img, vae=v)[0]
     pos, neg = encode_text(g, c, "a photograph of a castle"), encode_text(g, c, NEG)
     res = {f"{d:g}": preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d))
-           for d in (0.5, 0.6, 0.7, 0.8, 0.9)}
+           for d in (0.6, 0.7, 0.8, 0.9)}
     res["empty"] = preview(g, v, ksampler(g, m, pos, neg, empty(g)))
     out = run(g)
     for k, n in res.items():
         save(out, n, f"pcastle_{k}")
 
 
-def exp_castle5():
-    """Exercise 7b: the castle alone on a black background."""
-    make_practice_inputs()
-    upload(Image.open(RAW / "castle_black_drawing.png"), "c14_castle_black.png")
-    g = Graph(); m, c, v = base(g)
-    img, _ = load(g, "c14_castle_black.png")
-    lat = g.add("VAEEncode", pixels=img, vae=v)[0]
-    neg = encode_text(g, c, NEG)
-    res = {}
-    for pn, pt in (("c", "a castle"), ("pc", "a photograph of a castle")):
-        pos = encode_text(g, c, pt)
-        for d in (0.6, 0.7, 0.8, 0.9):
-            for seed in (1, 2):
-                res[f"{pn}_{d:g}_s{seed}"] = preview(g, v, ksampler(g, m, pos, neg, lat,
-                                                                    denoise=d, seed=seed))
-    out = run(g)
-    for k, n in res.items():
-        save(out, n, f"castleblack_{k}")
-
-
 def exp_castle6():
-    """Exercise 7b: the drawing with grain (noise filter) vs flat, low denoise."""
+    """Exercise 7b: the drawing with grain (as a noise filter of a paint program)."""
     rng = np.random.default_rng(0)
     flat = np.asarray(Image.open(INPUTS / "shapes.png").convert("RGB")).astype(float)
-    for name, sig in (("grain20", 20), ("grain40", 40)):
-        im = np.clip(flat + rng.normal(0, sig, flat.shape), 0, 255).astype(np.uint8)
-        Image.fromarray(im).save(RAW / f"shapes_{name}.png")
-        upload(Image.fromarray(im), f"c14_shapes_{name}.png")
-    upload(Image.open(INPUTS / "shapes.png"), "c14_shapes.png")
+    im = Image.fromarray(np.clip(flat + rng.normal(0, 20, flat.shape), 0, 255).astype(np.uint8))
+    im.save(RAW / "shapes_grain20.png")
+    upload(im, "c14_shapes_grain20.png")
     g = Graph(); m, c, v = base(g)
     pos, neg = encode_text(g, c, "a photograph of a castle"), encode_text(g, c, NEG)
-    res = {}
-    for name, fn in (("flat", "c14_shapes.png"), ("grain20", "c14_shapes_grain20.png"),
-                     ("grain40", "c14_shapes_grain40.png")):
-        img, _ = load(g, fn)
-        lat = g.add("VAEEncode", pixels=img, vae=v)[0]
-        for d in (0.55, 0.6, 0.65, 0.7, 0.75):
-            res[f"{name}_{d:g}"] = preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d))
+    img, _ = load(g, "c14_shapes_grain20.png")
+    lat = g.add("VAEEncode", pixels=img, vae=v)[0]
+    res = {f"grain20_{d:g}": preview(g, v, ksampler(g, m, pos, neg, lat, denoise=d))
+           for d in (0.55, 0.6, 0.65, 0.7, 0.75)}
     out = run(g)
     for k, n in res.items():
         save(out, n, f"castle6_{k}")
 
 
 EXPERIMENTS = {f.__name__.removeprefix("exp_"): f for f in (
-    exp_shapes, exp_midway, exp_extra, exp_teddy, exp_regions, exp_castle, exp_sunset,
-    exp_pose, exp_hero, exp_ipteddy, exp_shape, exp_openpose, exp_horse, exp_wide,
-    exp_wide2, exp_castle2, exp_sunset_draft, exp_castle3, exp_castle4, exp_castle5,
-    exp_castle6,
+    exp_extra, exp_teddy, exp_sunset, exp_pose, exp_hero, exp_ipteddy, exp_openpose,
+    exp_wide, exp_wide2, exp_sunset_draft, exp_castle4, exp_castle6,
 )}
 
 

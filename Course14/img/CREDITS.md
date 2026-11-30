@@ -10,8 +10,8 @@ The raw images were generated once, with fixed seeds, on the class ComfyUI serve
 (Stable Diffusion 1.5, by Lykon) and DreamShaper XL Lightning (SDXL), all under the
 CreativeML Open RAIL-M license. No real person is depicted: the face of `pulid*.png`
 is itself generated. The input images of `../inputs/` (`testcard.png`, and the example
-drawing `shapes.png`) and `raw/stripes.png`, `raw/strokes_170.png` (standing for what the
-students paint by hand) are drawn by the same script.
+drawing `shapes.png`) and `raw/strokes_170.png`, `raw/shapes_grain20.png` (standing for
+what the students paint by hand) are drawn by the same script.
 
 Two other images are used for `vae_loss2.png` and the practice (cropped to
 512 × 512 in `raw/`):
