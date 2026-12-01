@@ -97,6 +97,7 @@ C11_FIGURES := $(foreach f,$(C11_STEMS),Course11/img/$(f).png)
 C13_STEMS := bottleneck soft_lookup attention_example scaling self_attention \
              attention_matrix causal_mask multi_head order_question order_answer \
              pos_add pos_learned pos_clocks rope block transformer_lm stack stack_tokens \
+             cross_attention cross_matrix cross_uses \
              vit_patches vit_encoder vit_vs_cnn rnn_vs_attention quadratic task
 
 C13_FIGURES := $(foreach f,$(C13_STEMS),Course13/img/$(f).png)

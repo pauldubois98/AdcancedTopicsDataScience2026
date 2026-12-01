@@ -288,6 +288,56 @@ difference between our practice model and GPT-3: same architecture, from 30
 thousand to 175 billion parameters.
 :::
 
+# Cross-attention
+
+## Reading another sequence
+
+![](img/cross_attention.png)
+
+::: notes
+Back to translation and the bottleneck slide. In self-attention, a sentence reads
+itself. In cross-attention, the queries come from one sequence (the French being
+written) and the keys and values from another (the English sentence). To write
+"médicament", its query is compared with the key of every English word; "drug"
+matches best, so the output is mostly the value of "drug". This is exactly the
+attention of Bahdanau et al. (2014), the start of today's lecture. The weight matrix
+has one row per French word and one column per English word: 5 × 4, not square. The
+near-diagonal pattern is an alignment between the two languages, learned without
+ever being given. Hand-chosen weights here.
+:::
+
+## Same formula
+
+![](img/cross_matrix.png)
+
+::: notes
+Nothing new in the computation: the same four lines of code as before, only the
+inputs change. Q is computed from X (the sequence that reads), K and V from Y (the
+sequence that is read). The weights are T_x × T_y, the output has one row per row of
+X: X is enriched with information taken from Y. Y can have a different length from X,
+and even come from a different modality (text, audio, image) as long as it is
+projected to the same d. No causal mask on Y: the whole source sentence is known
+before we start translating.
+:::
+
+## Cross-attention use case
+
+![](img/cross_uses.png)
+
+::: notes
+Left: the original transformer (Vaswani et al., 2017) was an encoder–decoder for
+translation. The encoder reads the English with self-attention and no mask. Each
+decoder block has three sub-layers: masked self-attention on the French written so
+far (it must not see the future), cross-attention to the encoder output (K and V from
+the English, Q from the French), and the MLP, each with its residual. Same scheme for
+speech recognition (Whisper: audio in, text out). GPT keeps only the decoder, without
+the cross-attention. Right: next session. In Stable Diffusion, the image being
+generated is the query: each position of the U-Net's feature map reads the 77 vectors
+of the CLIP text encoder. The weights on "cat" are high where the cat is drawn, the
+weights on "sofa" where the sofa is: this is how the prompt steers the image.
+Illustration, not measured maps.
+:::
+
 ## RNN vs transformer
 
 ![](img/rnn_vs_attention.png)
