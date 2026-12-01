@@ -4,7 +4,7 @@
 Session 13 replaces recurrence by attention: the bottleneck of seq2seq RNNs, attention
 as a soft dictionary lookup, self-attention with queries / keys / values, the causal
 mask, multi-head attention, positional encodings (learned, sinusoidal, rotary), the transformer block and how
-blocks are stacked, and the vision transformer. The figures are synthetic and seeded; the attention weights
+blocks are stacked, cross-attention, and the vision transformer. The figures are synthetic and seeded; the attention weights
 on the example sentence are hand-chosen illustrations, not measured. `pos_learned`
 trains the practice transformer for about a minute (CPU) to show its position table.
 
@@ -856,6 +856,153 @@ def fig_stack_tokens(out: Path) -> None:
 
 # ================================================================ cross-attention
 
+SRC = ["the", "drug", "caused", "nausea"]
+TGT = ["le", "médicament", "a causé", "des", "nausées"]
+# hand-chosen weights: row = French word (query), column = English word (key)
+ALIGN = np.array([[0.80, 0.15, 0.03, 0.02],
+                  [0.05, 0.85, 0.05, 0.05],
+                  [0.03, 0.07, 0.85, 0.05],
+                  [0.10, 0.05, 0.15, 0.70],
+                  [0.02, 0.03, 0.05, 0.90]])
+
+
+def _qkv_bars(ax, x, y, roles, alpha=0.85):
+    """Small coloured bars for the q / k / v a token emits."""
+    cols = {"q": C_Q, "k": C_K, "v": C_V}
+    n = len(roles)
+    for j, r in enumerate(roles):
+        ax.add_patch(Rectangle((x - 0.012 * n + 0.024 * j + 0.002, y), 0.018, 0.1,
+                               color=cols[r], alpha=alpha))
+
+
+def fig_cross_attention(out: Path) -> None:
+    """Queries from the French being written, keys and values from the English sentence."""
+    fig = plt.figure(figsize=WIDE)
+    ax = fig.add_axes([0.0, 0.0, 0.6, 1.0])
+    blank(ax)
+    ex = np.linspace(0.12, 0.88, len(SRC))
+    fx = np.linspace(0.06, 0.94, len(TGT))
+    t = 1  # "médicament"
+    for x, wd in zip(ex, SRC):
+        ax.text(x, 0.05, wd, ha="center", fontsize=13)
+        _qkv_bars(ax, x, 0.13, "kv")
+    for k, (x, wd) in enumerate(zip(fx, TGT)):
+        ax.text(x, 0.93, wd, ha="center", fontsize=13, color=PURPLE,
+                weight="bold" if k == t else "normal")
+        _qkv_bars(ax, x, 0.76, "q", alpha=0.85 if k == t else 0.25)
+    for x, w in zip(ex, ALIGN[t]):
+        arrow(ax, (x, 0.25), (fx[t], 0.74), color=AMBER, lw=0.6 + 9 * w,
+              alpha=0.35 + 0.65 * w)
+        ax.text(x + (0.035 if x > fx[t] else -0.035), 0.3, f"{w:.2f}", ha="center",
+                fontsize=11, color=AMBER)
+    ax.text(0.99, 0.84, "queries: the French\nbeing written", fontsize=11.5, color=C_Q,
+            ha="left", va="center", transform=ax.transData, clip_on=False)
+    ax.text(0.99, 0.18, "keys and values:\nthe English sentence", fontsize=11.5,
+            color=C_K, ha="left", va="center", clip_on=False)
+
+    ax2 = fig.add_axes([0.74, 0.17, 0.25, 0.66])
+    ax2.imshow(ALIGN, cmap="Oranges", vmin=0, vmax=1)
+    for i in range(len(TGT)):
+        for j in range(len(SRC)):
+            ax2.text(j, i, f"{ALIGN[i, j]:.2f}", ha="center", va="center", fontsize=10,
+                     color="white" if ALIGN[i, j] > 0.5 else INK)
+    ax2.add_patch(Rectangle((-0.5, t - 0.5), len(SRC), 1, fill=False, ec=INK, lw=2))
+    ax2.set_xticks(range(len(SRC)), SRC, rotation=40, fontsize=11)
+    ax2.set_yticks(range(len(TGT)), TGT, fontsize=11, color=PURPLE)
+    ax2.set_xlabel("key (English, is read)", color=C_K)
+    ax2.set_ylabel("query (French, reads)", color=C_Q)
+    ax2.set_title("weights: 5 × 4, not square", fontsize=12.5)
+    for s in ax2.spines.values():
+        s.set_visible(False)
+    save(fig, out, "cross_attention")
+
+
+def fig_cross_matrix(out: Path) -> None:
+    """Same formula as self-attention; Q comes from X, K and V from another sequence Y."""
+    fig, ax = plt.subplots(figsize=WIDE)
+    blank(ax)
+    y = 0.3
+    matrix(ax, 0.01, y, 0.06, 0.4, "Q", C_Q, sub="T_x × d\nfrom X")
+    ax.text(0.085, y + 0.2, "×", fontsize=20, ha="center", va="center")
+    matrix(ax, 0.10, y + 0.14, 0.12, 0.12, "Kᵀ", C_K, sub="d × T_y\nfrom Y")
+    ax.text(0.25, y + 0.2, "=", fontsize=20, ha="center", va="center")
+    matrix(ax, 0.28, y, 0.12, 0.4, "S", INK, sub="T_x × T_y\nscores")
+    arrow(ax, (0.41, y + 0.2), (0.47, y + 0.2), color=AMBER, lw=2)
+    ax.text(0.44, y + 0.27, "÷√d\nsoftmax\nper row", ha="center", fontsize=10.5,
+            color=AMBER, va="bottom")
+    matrix(ax, 0.48, y, 0.12, 0.4, "A", AMBER, sub="T_x × T_y\nweights")
+    ax.text(0.625, y + 0.2, "×", fontsize=20, ha="center", va="center")
+    matrix(ax, 0.65, y + 0.07, 0.06, 0.26, "V", C_V, sub="T_y × d\nfrom Y")
+    ax.text(0.735, y + 0.2, "=", fontsize=20, ha="center", va="center")
+    matrix(ax, 0.76, y, 0.06, 0.4, "out", PURPLE, fs=10, sub="T_x × d\none per row of X")
+    ax.text(0.5, 0.92, r"$Q = X W_Q, \quad K = Y W_K, \quad V = Y W_V$"
+            r"$\qquad \mathrm{softmax}\left(\dfrac{Q K^\top}{\sqrt{d}}\right) V$",
+            ha="center", fontsize=19)
+    for k, (txt, col) in enumerate((("self-attention: Y = X", INK),
+                                    ("cross-attention: Y ≠ X", INK),
+                                    ("no causal mask on Y", GREY))):
+        ax.text(0.85, 0.66 - 0.085 * k, txt, fontsize=11.5, color=col)
+    save(fig, out, "cross_matrix")
+
+
+def fig_cross_uses(out: Path) -> None:
+    """Encoder–decoder translation, and image generation reading the prompt."""
+    fig = plt.figure(figsize=WIDE)
+    ax = fig.add_axes([0.0, 0.0, 0.52, 1.0])
+    blank(ax)
+    ax.set_title("translation: encoder–decoder transformer (Vaswani et al., 2017)",
+                 fontsize=12.5, loc="left")
+    box(ax, (0.17, 0.48), 0.24, 0.42, "encoder\nN blocks\nself-attention\n(no mask)",
+        ec=BLUE, fs=11.5)
+    ax.text(0.17, 0.12, "the drug caused nausea", ha="center", fontsize=11.5)
+    arrow(ax, (0.17, 0.16), (0.17, 0.26), color=INK)
+    x = 0.68
+    for yy, name, col in ((0.24, "masked self-attention", AMBER),
+                          (0.48, "cross-attention", RED),
+                          (0.72, "MLP", PURPLE)):
+        box(ax, (x, yy), 0.34, 0.14, name, ec=col, fs=11.5)
+    for a, b in ((0.31, 0.41), (0.55, 0.65)):
+        arrow(ax, (x, a), (x, b), color=INK)
+    ax.text(x, 0.04, "le médicament a causé …\n(the French written so far)",
+            ha="center", fontsize=11, color=PURPLE)
+    arrow(ax, (x, 0.11), (x, 0.17), color=INK)
+    arrow(ax, (x, 0.79), (x, 0.88), color=INK)
+    ax.text(x, 0.9, "next French word", ha="center", fontsize=11, color=PURPLE)
+    ax.add_patch(Rectangle((0.48, 0.13), 0.4, 0.7, fill=False, ec=GREY, ls="--"))
+    ax.text(0.485, 0.84, "decoder block (×N)", fontsize=10, color=GREY, ha="left",
+            va="bottom")
+    arrow(ax, (0.29, 0.48), (0.51, 0.48), color=C_K, lw=2.5)
+    ax.text(0.40, 0.52, "K, V", ha="center", fontsize=12, color=C_K)
+    ax.text(0.40, 0.40, "Q from\nthe French", ha="center", fontsize=10, color=C_Q)
+
+    # right: text-to-image, each image position queries the prompt tokens
+    words = ["a", "red", "cat", "on", "a", "blue", "sofa"]
+    n = 16
+    yy, xx = np.mgrid[0:n, 0:n] / (n - 1)
+    cat = np.exp(-(((xx - 0.42) / 0.16) ** 2 + ((yy - 0.38) / 0.2) ** 2))
+    sofa = np.clip(np.exp(-(((yy - 0.75) / 0.14) ** 2)) * (np.abs(xx - 0.5) < 0.45)
+                   - 0.6 * cat, 0, 1)
+    fig.text(0.56, 0.93, "Cross attention between image and caption", fontsize=12.5)
+    axw = fig.add_axes([0.56, 0.74, 0.42, 0.1])
+    blank(axw)
+    for k, wd in enumerate(words):
+        xk = 0.08 + 0.14 * k
+        hi = wd in ("cat", "sofa")
+        box(axw, (xk, 0.5), 0.11, 0.8, wd, ec=C_K if hi else GREY, fs=11.5,
+            tc=INK if hi else GREY)
+    for k, (M, wd, cmap) in enumerate(((cat, "cat", "Reds"), (sofa, "sofa", "Blues"))):
+        a = fig.add_axes([0.58 + 0.21 * k, 0.12, 0.17, 0.5])
+        a.imshow(M, cmap=cmap, vmin=0, vmax=1.1)
+        a.set_xticks(np.arange(-0.5, n, 4), [])
+        a.set_yticks(np.arange(-0.5, n, 4), [])
+        a.tick_params(length=0)
+        a.grid(color=GREY, lw=0.5, alpha=0.5)
+        a.set_title(f"weight on '{wd}'", fontsize=11.5)
+    fig.text(0.77, 0.03, "queries: the image positions (U-Net)  ·  keys, values: the "
+             "77 text vectors\nillustration of where 'cat' and 'sofa' are read",
+             ha="center", fontsize=10.5, color=GREY)
+    save(fig, out, "cross_uses")
+
 
 # ================================================================ vision transformer
 
@@ -1135,7 +1282,8 @@ FIGURES = (
     fig_self_attention, fig_attention_matrix, fig_causal_mask, fig_multi_head,
     fig_order_question, fig_order_answer, fig_pos_add, fig_pos_learned, fig_pos_clocks,
     fig_rope,
-    fig_block, fig_transformer_lm, fig_stack, fig_stack_tokens, fig_vit_patches,
+    fig_block, fig_transformer_lm, fig_stack, fig_stack_tokens,
+    fig_cross_attention, fig_cross_matrix, fig_cross_uses, fig_vit_patches,
     fig_vit_encoder, fig_vit_vs_cnn, fig_rnn_vs_attention, fig_quadratic, fig_task,
 )
 
