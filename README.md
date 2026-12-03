@@ -83,3 +83,6 @@ Each week has a **lecture** (2.5h, slides/code along) and a **recitation** (1.5h
 - Session 13: Attention & Transformers
     - Slides([pptx](Course13/slides.pptx))
     - [Notebook — Recurrence vs Attention](Course13/attention_vs_rnn.ipynb)
+- Session 14: Diffusion Models
+    - Slides([pptx](Course14/slides.pptx))
+    - [Practice — Image generation with ComfyUI](Course14/comfyui_practice.md) ([pdf](Course14/comfyui_practice.pdf))
