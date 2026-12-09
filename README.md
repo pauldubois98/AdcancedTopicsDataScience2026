@@ -95,5 +95,7 @@ Each week has a **lecture** (2.5h, slides/code along) and a **recitation** (1.5h
     - [Practice solutions — Image generation with ComfyUI](Course14/comfyui_practice-solutions.md) ([pdf](Course14/comfyui_practice-solutions.pdf))
 
 ## Bonus notebooks
+- [Notebook — SVM](CourseNB/numpy_svm.ipynb)
+- [Notebook solutions — SVM](CourseNB/numpy_svm-solutions.ipynb)
 - [Notebook — Letters RNN](CourseNB/characters_rnn.ipynb)
 - [Notebook solutions — Letters RNN](CourseNB/characters_rnn-solutions.ipynb)
