@@ -82,6 +82,8 @@ Each week has a **lecture** (2.5h, slides/code along) and a **recitation** (1.5h
 - Session 12: Segmentation & 3D U-nets
     - Slides([pptx](Course12/slides.pptx))
     - [Notebook — 3D Unet](Course12/unet_3D.ipynb)
+    - [Notebook class — 3D Unet](Course12/unet_3D-class.ipynb)
+    - [Notebook solutions — 3D Unet](Course12/unet_3D-solutions.ipynb)
 - Session 13: Attention & Transformers
     - Slides([pptx](Course13/slides.pptx))
     - [Notebook — Recurrence vs Attention](Course13/attention_vs_rnn.ipynb)
