@@ -92,3 +92,4 @@ Each week has a **lecture** (2.5h, slides/code along) and a **recitation** (1.5h
 - Session 14: Diffusion Models
     - Slides([pptx](Course14/slides.pptx))
     - [Practice — Image generation with ComfyUI](Course14/comfyui_practice.md) ([pdf](Course14/comfyui_practice.pdf))
+    - [Practice solutions — Image generation with ComfyUI](Course14/comfyui_practice-solutions.md) ([pdf](Course14/comfyui_practice-solutions.pdf))
